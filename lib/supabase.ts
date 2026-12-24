@@ -65,6 +65,9 @@ export interface DatabaseInterviewSlot {
   priority?: 'urgent' | 'high' | 'standard';
   invite_verified?: boolean;
   verification_status?: string;
+  screenshot_path?: string | null;
+  screenshot_verified?: boolean | null;
+  screenshot_expires_at?: string | null;
   candidate_name?: string;
   tech_stack?: string;
   round_fee?: string | number | null;

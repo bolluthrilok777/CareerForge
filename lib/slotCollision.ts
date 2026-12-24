@@ -37,7 +37,8 @@ export interface ClashResult {
 }
 
 /**
- * Checks if a proposed time slot clashes with existing non-cancelled bookings on the same date.
+ * Checks if a proposed time slot clashes with existing Admin-Approved bookings on the same date.
+ * Pending/requested, declined, or cancelled slots do NOT block other candidates.
  * Slots are considered clashing if their scheduled start times are within 50 minutes of each other.
  */
 export function checkSlotCollision(
@@ -53,8 +54,7 @@ export function checkSlotCollision(
   const activeOnDate = existingSlots.filter(
     (s) =>
       s.scheduled_date === proposedDate &&
-      s.status !== 'declined' &&
-      s.status !== 'cancelled' &&
+      s.status === 'approved' &&
       (excludeSlotId ? s.id !== excludeSlotId : true)
   );
 

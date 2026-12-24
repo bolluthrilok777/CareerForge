@@ -30,7 +30,18 @@ import {
   STANDARD_TIME_SLOTS
 } from '@/lib/slotCollision';
 import { parseSlotProof, serializeSlotProof } from '@/lib/inviteProof';
-import { getUpcomingDates, getTodayDateStr, DEFAULT_SLOT_TIME, useLiveUpcomingDates } from '@/lib/dates';
+import {
+  getUpcomingDates,
+  getTodayDateStr,
+  DEFAULT_SLOT_TIME,
+  useLiveUpcomingDates,
+  useLiveNow,
+  isSlotPassed,
+  computeScreenshotExpiresAt,
+  format24hToSlotTime,
+} from '@/lib/dates';
+import { compressScreenshotFile } from '@/lib/imageCompress';
+import { VisualDatePickerButton, VisualTimePickerButton } from '@/components/VisualDateTimePickers';
 
 export default function InstantEmergencyBookingPage() {
   const { upcomingDates, todayStr } = useLiveUpcomingDates();
@@ -66,7 +77,13 @@ export default function InstantEmergencyBookingPage() {
     meetingLink?: string | null;
   } | null>(null);
   const [scanStatusText, setScanStatusText] = useState<string | null>(null);
+  const [screenshotStepUnlocked, setScreenshotStepUnlocked] = useState(false);
+  const [screenshotPath, setScreenshotPath] = useState<string | null>(null);
+  const [screenshotVerified, setScreenshotVerified] = useState(false);
+  const [scannedDate, setScannedDate] = useState<string | null>(null);
+  const [scannedTime, setScannedTime] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const liveNow = useLiveNow(30000);
 
   const [existingSlots, setExistingSlots] = useState<DatabaseInterviewSlot[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -164,7 +181,7 @@ export default function InstantEmergencyBookingPage() {
     });
   };
 
-  // Handle Real OCR Drop Invite Screenshot (Sub-second with warm worker)
+  // Smart AI Screenshot Scanner (Compresses client-side -> uploads to Storage -> Gemini Vision / OCR)
   const handleDropInvite = async (file: File) => {
     if (!file || !file.type.startsWith('image/')) {
       setErrorMessage('Please select a valid image file (PNG, JPG, or WEBP).');
@@ -175,75 +192,70 @@ export default function InstantEmergencyBookingPage() {
     setInvitePreviewUrl(localUrl);
     setIsScanningInvite(true);
     setInviteVerified(false);
-    setScanStatusText('Scanning screenshot in seconds... ⚡');
+    setScreenshotVerified(false);
+    setScreenshotStepUnlocked(false);
+    setScanStatusText('Compressing & scanning screenshot... ⚡');
 
     try {
-      // Downscale image client-side to ensure instant sub-second OCR
-      const optimizedBlob = await resizeImageForOcr(file);
+      const compressedFile = await compressScreenshotFile(file, 1280, 0.75);
       const formData = new FormData();
-      formData.append('file', optimizedBlob, file.name);
+      formData.append('file', compressedFile, compressedFile.name);
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000);
-
-      const res = await fetch('/api/scan-invite', {
+      const res = await fetch('/api/scan-screenshot', {
         method: 'POST',
         body: formData,
-        signal: controller.signal,
       });
-      clearTimeout(timeoutId);
 
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
+      setScreenshotPath(json.screenshot_path || null);
 
-      if (json.success && json.isGenuine) {
+      const formattedTime = json.time ? format24hToSlotTime(String(json.time)) : null;
+
+      if (json.success && json.detected) {
         setInviteVerified(true);
+        setScreenshotVerified(true);
+        setScannedDate(json.date || null);
+        setScannedTime(formattedTime || null);
         setOcrData({
-          preview_data_url: json.screenshot_storage?.preview_data_url,
-          uploaded_at: json.screenshot_storage?.uploaded_at,
-          expires_at: json.screenshot_storage?.expires_at,
-          confidence: json.confidence,
-          isGenuine: json.isGenuine,
-          verificationSignals: json.verificationSignals,
-          meetingLink: json.meetingLink,
+          uploaded_at: new Date().toISOString(),
+          isGenuine: true,
         });
 
-        if (json.detectedCompany) {
-          setCompanyName(json.detectedCompany);
-        }
+        if (json.company_name) setCompanyName(json.company_name);
+        if (json.date) setSelectedDate(json.date);
+        if (formattedTime) setSelectedTime(formattedTime);
 
-        if (json.detectedDate) {
-          setSelectedDate(json.detectedDate);
-        }
-
-        if (json.detectedTime) {
-          setSelectedTime(json.detectedTime);
-        }
-
-        if (json.detectedRound) {
+        if (json.round_type) {
           if (
             ['Technical Coding L1', 'System Design L2', 'Screening Round', 'Hiring Manager L3', 'HR Discussion'].includes(
-              json.detectedRound
+              json.round_type
             )
           ) {
-            setRoundType(json.detectedRound);
+            setRoundType(json.round_type);
             setIsCustomRound(false);
           } else {
             setIsCustomRound(true);
-            setCustomRoundText(json.detectedRound);
+            setCustomRoundText(json.round_type);
           }
         }
       } else {
-        // No interview details found in screenshot
         setInviteVerified(false);
+        setScreenshotVerified(false);
+        setScannedDate(null);
+        setScannedTime(null);
         setOcrData(null);
       }
     } catch (err) {
       console.error('Scan error:', err);
       setInviteVerified(false);
+      setScreenshotVerified(false);
+      setScannedDate(null);
+      setScannedTime(null);
       setOcrData(null);
     } finally {
       setIsScanningInvite(false);
       setScanStatusText(null);
+      setScreenshotStepUnlocked(true);
     }
   };
 
@@ -252,6 +264,11 @@ export default function InstantEmergencyBookingPage() {
     setInviteFile(null);
     setInvitePreviewUrl(null);
     setInviteVerified(false);
+    setScreenshotVerified(false);
+    setScreenshotPath(null);
+    setScreenshotStepUnlocked(false);
+    setScannedDate(null);
+    setScannedTime(null);
     setOcrData(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
@@ -279,7 +296,12 @@ export default function InstantEmergencyBookingPage() {
       return;
     }
 
-    // Double check collision protection before inserting
+    if (isSlotPassed(selectedDate, selectedTime, liveNow || new Date())) {
+      setErrorMessage('This time slot has already passed. Please select a future time.');
+      return;
+    }
+
+    // Double check collision protection before inserting (Approved-only blocking)
     const collisionCheck = checkSlotCollision(selectedTime, selectedDate, existingSlots);
     if (collisionCheck.isClash) {
       setErrorMessage(
@@ -352,6 +374,11 @@ export default function InstantEmergencyBookingPage() {
         jd_text: serializedJd || null,
         status: 'requested' as const,
         round_fee: '₹3,000',
+        screenshot_path: screenshotPath,
+        screenshot_verified: screenshotVerified,
+        screenshot_expires_at: screenshotPath
+          ? computeScreenshotExpiresAt(selectedDate, selectedTime)
+          : null,
       };
 
       const { data: insertedSlots, error: slotError } = await supabase
@@ -584,24 +611,27 @@ export default function InstantEmergencyBookingPage() {
                 {isScanningInvite ? (
                   <div className="flex items-center gap-2 text-xs text-zinc-300 pt-2 border-t border-zinc-800">
                     <RefreshCw className="w-3.5 h-3.5 animate-spin text-white" />
-                    <span>Scanning screenshot for interview details & meeting links...</span>
+                    <span>{scanStatusText || 'Scanning screenshot for interview details...'}</span>
                   </div>
-                ) : inviteVerified ? (
+                ) : screenshotVerified ? (
                   <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-3 py-1.5 rounded-xl">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Verified screenshot viewed by mentor</span>
+                    <span>Auto-Scanned — details pre-filled</span>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-400 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-xl">
-                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                    <span>No interview details found in screenshot</span>
+                  <div className="flex items-start gap-2 text-xs font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-2 rounded-xl">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>
+                      Couldn&apos;t auto-read details from this screenshot—your screenshot is attached for Admin verification. Please select/enter the details below.
+                    </span>
                   </div>
                 )}
               </div>
             )}
           </div>
 
-          {/* Candidate Form Fields */}
+          {/* Candidate Form Fields (Step 2 unlocked after screenshot upload + scan) */}
+          {screenshotStepUnlocked && !isScanningInvite ? (
           <form onSubmit={handleSubmit} className="lg:col-span-7 space-y-4 pt-4 border-t border-zinc-800/80 lg:pt-0 lg:border-t-0 lg:border-l lg:pl-6">
             {/* Candidate Details */}
             <div>
@@ -715,7 +745,7 @@ export default function InstantEmergencyBookingPage() {
                 {upcomingDates.map(({ dateStr, label, dayName }) => {
                   const isSelected = dateStr === selectedDate;
                   const bookedCount = existingSlots.filter(
-                    (s) => s.scheduled_date === dateStr && s.status !== 'declined' && s.status !== 'cancelled'
+                    (s) => s.scheduled_date === dateStr && s.status === 'approved'
                   ).length;
 
                   return (
@@ -723,10 +753,16 @@ export default function InstantEmergencyBookingPage() {
                       key={dateStr}
                       type="button"
                       onClick={() => {
+                        if (scannedDate && dateStr !== scannedDate) setScreenshotVerified(false);
                         setSelectedDate(dateStr);
                         const avail = getTimeSlotsAvailability(dateStr, existingSlots);
-                        const firstFree = avail.find((a) => !a.isBooked);
-                        if (firstFree) setSelectedTime(firstFree.time);
+                        const firstFree = avail.find(
+                          (a) => !a.isBooked && !isSlotPassed(dateStr, a.time, liveNow || new Date())
+                        );
+                        if (firstFree) {
+                          if (scannedTime && firstFree.time !== scannedTime) setScreenshotVerified(false);
+                          setSelectedTime(firstFree.time);
+                        }
                       }}
                       className={`flex flex-col items-center py-2 px-3 rounded-2xl border text-center shrink-0 transition-all ${
                         isSelected
@@ -752,19 +788,15 @@ export default function InstantEmergencyBookingPage() {
                 })}
               </div>
 
-              {/* Manual Date Input */}
-              <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-zinc-800/80">
-                <span className="text-zinc-400 font-medium">Or enter date manually:</span>
-                <input
-                  type="date"
-                  min={todayStr || undefined}
+              {/* Visual Popup Calendar Picker */}
+              <div className="pt-1.5 border-t border-zinc-800/80">
+                <VisualDatePickerButton
                   value={selectedDate}
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      setSelectedDate(e.target.value);
-                    }
+                  todayStr={todayStr}
+                  onChange={(newDate) => {
+                    if (scannedDate && newDate !== scannedDate) setScreenshotVerified(false);
+                    setSelectedDate(newDate);
                   }}
-                  className="bg-black border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white font-mono focus:border-zinc-500 focus:outline-none"
                 />
               </div>
             </div>
@@ -821,7 +853,23 @@ export default function InstantEmergencyBookingPage() {
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {slotAvailability.map(({ time, isBooked, conflictInfo }) => {
-                  const isSelected = selectedTime === time;
+                  const passed = isSlotPassed(selectedDate, time, liveNow || new Date());
+                  const isSelected = selectedTime === time && !passed;
+
+                  if (passed) {
+                    return (
+                      <button
+                        key={time}
+                        type="button"
+                        disabled
+                        title="This time has already passed today"
+                        className="py-2 px-2.5 rounded-xl border border-zinc-900 bg-zinc-950/80 text-zinc-600 text-[11px] font-mono cursor-not-allowed text-center opacity-40 flex items-center justify-center gap-1"
+                      >
+                        <span>{time.replace(' IST', '')}</span>
+                        <span className="text-[9px] text-zinc-500">Passed</span>
+                      </button>
+                    );
+                  }
 
                   if (isBooked) {
                     return (
@@ -842,8 +890,11 @@ export default function InstantEmergencyBookingPage() {
                     <button
                       key={time}
                       type="button"
-                      onClick={() => setSelectedTime(time)}
-                      className={`py-2 px-2.5 rounded-xl border text-[11px] font-mono font-bold transition-all text-center flex items-center justify-center gap-1 ${
+                      onClick={() => {
+                        if (scannedTime && time !== scannedTime) setScreenshotVerified(false);
+                        setSelectedTime(time);
+                      }}
+                      className={`py-2 px-2.5 rounded-xl border text-[11px] font-mono font-bold transition-all text-center flex items-center justify-center gap-1 cursor-pointer ${
                         isSelected
                           ? 'bg-white text-black border-white shadow-md font-extrabold'
                           : 'bg-black border-zinc-800 text-zinc-300 hover:bg-zinc-900 hover:text-white'
@@ -855,15 +906,16 @@ export default function InstantEmergencyBookingPage() {
                 })}
               </div>
 
-              {/* Manual Time Input */}
-              <div className="flex items-center justify-between text-[11px] pt-2 border-t border-zinc-800/80 gap-2">
-                <span className="text-zinc-400 font-medium shrink-0">Or enter custom time:</span>
-                <input
-                  type="text"
+              {/* Visual Popup Time Picker */}
+              <div className="pt-2 border-t border-zinc-800/80">
+                <VisualTimePickerButton
                   value={selectedTime}
-                  onChange={(e) => setSelectedTime(e.target.value)}
-                  placeholder="e.g. 04:30 PM IST"
-                  className="bg-black border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white font-mono focus:border-zinc-500 focus:outline-none flex-1 max-w-[180px] text-right placeholder:text-zinc-600"
+                  selectedDate={selectedDate}
+                  now={liveNow}
+                  onChange={(newTime) => {
+                    if (scannedTime && newTime !== scannedTime) setScreenshotVerified(false);
+                    setSelectedTime(newTime);
+                  }}
                 />
               </div>
             </div>
@@ -901,6 +953,13 @@ export default function InstantEmergencyBookingPage() {
               )}
             </button>
           </form>
+          ) : (
+            <div className="lg:col-span-7 flex items-center justify-center py-8 px-4 border-t border-zinc-800/80 lg:border-t-0 lg:border-l lg:pl-6 text-center">
+              <p className="text-xs text-zinc-400">
+                Upload your interview screenshot on the left to unlock the booking form.
+              </p>
+            </div>
+          )}
         </div>
       </div>
     </div>

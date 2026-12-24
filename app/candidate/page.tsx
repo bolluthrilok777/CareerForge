@@ -34,7 +34,19 @@ import {
   STANDARD_TIME_SLOTS
 } from '@/lib/slotCollision';
 import { parseSlotProof, serializeSlotProof } from '@/lib/inviteProof';
-import { getUpcomingDates, getTodayDateStr, DEFAULT_SLOT_TIME, useLiveUpcomingDates } from '@/lib/dates';
+import {
+  getUpcomingDates,
+  getTodayDateStr,
+  DEFAULT_SLOT_TIME,
+  useLiveUpcomingDates,
+  useLiveNow,
+  isSlotPassed,
+  getSlotTimestampMs,
+  computeScreenshotExpiresAt,
+  format24hToSlotTime,
+} from '@/lib/dates';
+import { compressScreenshotFile } from '@/lib/imageCompress';
+import { VisualDatePickerButton, VisualTimePickerButton } from '@/components/VisualDateTimePickers';
 
 // Production Client & Cohort State
 const FALLBACK_CLIENTS: DatabaseClient[] = [];
@@ -118,7 +130,13 @@ export default function CandidatePortal() {
     meetingLink?: string | null;
   } | null>(null);
   const [scanStatusText, setScanStatusText] = useState<string | null>(null);
+  const [screenshotStepUnlocked, setScreenshotStepUnlocked] = useState(false);
+  const [screenshotPath, setScreenshotPath] = useState<string | null>(null);
+  const [screenshotVerified, setScreenshotVerified] = useState(false);
+  const [scannedDate, setScannedDate] = useState<string | null>(null);
+  const [scannedTime, setScannedTime] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const liveNow = useLiveNow(30000);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -356,7 +374,7 @@ export default function CandidatePortal() {
     });
   };
 
-  // Real OCR Recruiter Invite Scanner (Sub-second with warm worker)
+  // Smart AI Screenshot Scanner (Compresses client-side -> uploads to Storage -> Gemini Vision / OCR)
   const handleDropInvite = async (file: File) => {
     if (!file || !file.type.startsWith('image/')) {
       showToast('Please select an image file (PNG, JPG, or WEBP).');
@@ -367,69 +385,70 @@ export default function CandidatePortal() {
     setInvitePreviewUrl(localUrl);
     setIsScanningInvite(true);
     setInviteVerified(false);
-    setScanStatusText('Scanning screenshot in seconds... ⚡');
+    setScreenshotVerified(false);
+    setScreenshotStepUnlocked(false);
+    setScanStatusText('Compressing & scanning screenshot... ⚡');
 
     try {
-      // Downscale image client-side to ensure instant sub-second OCR
-      const optimizedBlob = await resizeImageForOcr(file);
+      const compressedFile = await compressScreenshotFile(file, 1280, 0.75);
       const formData = new FormData();
-      formData.append('file', optimizedBlob, file.name);
+      formData.append('file', compressedFile, compressedFile.name);
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000);
-
-      const res = await fetch('/api/scan-invite', {
+      const res = await fetch('/api/scan-screenshot', {
         method: 'POST',
         body: formData,
-        signal: controller.signal,
       });
-      clearTimeout(timeoutId);
 
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
+      setScreenshotPath(json.screenshot_path || null);
 
-      if (json.success && json.isGenuine) {
+      const formattedTime = json.time ? format24hToSlotTime(String(json.time)) : null;
+
+      if (json.success && json.detected) {
         setInviteVerified(true);
+        setScreenshotVerified(true);
+        setScannedDate(json.date || null);
+        setScannedTime(formattedTime || null);
         setOcrData({
-          preview_data_url: json.screenshot_storage?.preview_data_url,
-          uploaded_at: json.screenshot_storage?.uploaded_at,
-          expires_at: json.screenshot_storage?.expires_at,
-          confidence: json.confidence,
-          isGenuine: json.isGenuine,
-          verificationSignals: json.verificationSignals,
-          meetingLink: json.meetingLink,
+          uploaded_at: new Date().toISOString(),
+          isGenuine: true,
         });
 
-        // Auto-populate form fields from OCR!
         setSlotForm((prev) => ({
           ...prev,
-          company_name: json.detectedCompany || prev.company_name,
-          round_type: json.detectedRound || prev.round_type,
-          scheduled_date: json.detectedDate || prev.scheduled_date,
-          scheduled_time: json.detectedTime || prev.scheduled_time,
+          company_name: json.company_name || prev.company_name,
+          round_type: json.round_type || prev.round_type,
+          scheduled_date: json.date || prev.scheduled_date,
+          scheduled_time: formattedTime || prev.scheduled_time,
         }));
 
         if (
-          json.detectedRound &&
-          !['Technical Coding L1', 'System Design L2', 'Screening Round', 'Hiring Manager L3', 'HR Discussion'].includes(json.detectedRound)
+          json.round_type &&
+          !['Technical Coding L1', 'System Design L2', 'Screening Round', 'Hiring Manager L3', 'HR Discussion'].includes(json.round_type)
         ) {
           setIsCustomRound(true);
-          setCustomRoundText(json.detectedRound);
+          setCustomRoundText(json.round_type);
         }
 
-        showToast(json.statusMessage || 'Verified screenshot viewed by mentor');
+        showToast('Auto-scanned interview details from screenshot!');
       } else {
-        // No interview details found in screenshot
         setInviteVerified(false);
+        setScreenshotVerified(false);
+        setScannedDate(null);
+        setScannedTime(null);
         setOcrData(null);
-        showToast(json.statusMessage || 'No interview details found in screenshot');
+        showToast("Screenshot attached — please confirm or select details below.");
       }
     } catch (err) {
       console.error('Scan error:', err);
       setInviteVerified(false);
-      showToast('Could not scan screenshot. Please check the image and try again.');
+      setScreenshotVerified(false);
+      setScannedDate(null);
+      setScannedTime(null);
     } finally {
       setIsScanningInvite(false);
       setScanStatusText(null);
+      setScreenshotStepUnlocked(true);
     }
   };
 
@@ -438,6 +457,11 @@ export default function CandidatePortal() {
     setInviteFile(null);
     setInvitePreviewUrl(null);
     setInviteVerified(false);
+    setScreenshotVerified(false);
+    setScreenshotPath(null);
+    setScreenshotStepUnlocked(false);
+    setScannedDate(null);
+    setScannedTime(null);
     setOcrData(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
@@ -468,7 +492,12 @@ export default function CandidatePortal() {
       return;
     }
 
-    // 2. Strict Unified Slot Collision Prevention
+    if (isSlotPassed(slotForm.scheduled_date, slotForm.scheduled_time, liveNow || new Date())) {
+      showToast('This time slot has already passed. Please select a future time.');
+      return;
+    }
+
+    // 2. Strict Unified Slot Collision Prevention (Approved-only blocking)
     const collision = checkSlotCollision(
       slotForm.scheduled_time,
       slotForm.scheduled_date,
@@ -489,7 +518,7 @@ export default function CandidatePortal() {
       return;
     }
 
-    // 3. Serialize 24-hour proof payload into jd_text
+    // 3. Serialize metadata & compute 24h expiry
     const serializedJd = serializeSlotProof(slotForm.jd_text, ocrData);
 
     const newSlotPayload = {
@@ -501,6 +530,11 @@ export default function CandidatePortal() {
       jd_text: serializedJd || null,
       status: 'requested' as const,
       round_fee: '0',
+      screenshot_path: screenshotPath,
+      screenshot_verified: screenshotVerified,
+      screenshot_expires_at: screenshotPath
+        ? computeScreenshotExpiresAt(slotForm.scheduled_date, slotForm.scheduled_time)
+        : null,
     };
 
     try {
@@ -646,7 +680,13 @@ export default function CandidatePortal() {
   };
 
   const mySlots = allSlots.filter((s) => s.client_id === currentClient?.id);
-  const liveConfirmedSlots = allSlots.filter((s) => s.status === 'approved');
+  const liveConfirmedSlots = [...allSlots]
+    .filter((s) => s.status === 'approved')
+    .sort(
+      (a, b) =>
+        getSlotTimestampMs(b.scheduled_date, b.scheduled_time, b.created_at) -
+        getSlotTimestampMs(a.scheduled_date, a.scheduled_time, a.created_at)
+    );
   const { upcomingDates, todayStr } = useLiveUpcomingDates();
   const confirmedSlotsOnDate = liveConfirmedSlots.filter((s) => s.scheduled_date === slotForm.scheduled_date);
 
@@ -1199,25 +1239,28 @@ export default function CandidatePortal() {
                   {isScanningInvite ? (
                     <div className="flex items-center gap-2 text-xs text-zinc-300 pt-2 border-t border-zinc-800">
                       <RefreshCw className="w-3.5 h-3.5 animate-spin text-white" />
-                      <span>Scanning screenshot for interview details & meeting links...</span>
+                      <span>{scanStatusText || 'Scanning screenshot for interview details...'}</span>
                     </div>
-                  ) : inviteVerified ? (
+                  ) : screenshotVerified ? (
                     <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-3 py-1.5 rounded-xl">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Verified screenshot viewed by mentor</span>
+                      <span>Auto-Scanned — details pre-filled below</span>
                     </div>
                   ) : (
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-amber-400 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-xl">
-                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                      <span>No interview details found in screenshot</span>
+                    <div className="flex items-start gap-2 text-xs font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-2 rounded-xl">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        Couldn&apos;t auto-read details from this screenshot—your screenshot is attached for Admin verification. Please select/enter the details below.
+                      </span>
                     </div>
                   )}
                 </div>
               )}
             </div>
 
-            {/* Form Fields */}
-            <form onSubmit={handleSubmitSlotRequest} className="space-y-3.5">
+            {/* Step 2: Form Fields (Unlocked after screenshot upload + scan) */}
+            {screenshotStepUnlocked && !isScanningInvite && (
+            <form onSubmit={handleSubmitSlotRequest} className="space-y-3.5 pt-2 border-t border-zinc-800/80">
               <div>
                 <label className="block text-xs font-bold text-zinc-300 mb-1">
                   Company Name *
@@ -1291,10 +1334,7 @@ export default function CandidatePortal() {
                   {upcomingDates.map(({ dateStr, label, dayName }) => {
                     const isSelected = dateStr === slotForm.scheduled_date;
                     const bookedCount = allSlots.filter(
-                      (s) =>
-                        s.scheduled_date === dateStr &&
-                        s.status !== 'declined' &&
-                        s.status !== 'cancelled'
+                      (s) => s.scheduled_date === dateStr && s.status === 'approved'
                     ).length;
 
                     return (
@@ -1302,10 +1342,14 @@ export default function CandidatePortal() {
                         key={dateStr}
                         type="button"
                         onClick={() => {
+                          if (scannedDate && dateStr !== scannedDate) setScreenshotVerified(false);
                           setSlotForm((prev) => ({ ...prev, scheduled_date: dateStr }));
                           const avail = getTimeSlotsAvailability(dateStr, allSlots);
-                          const firstFree = avail.find((a) => !a.isBooked);
+                          const firstFree = avail.find(
+                            (a) => !a.isBooked && !isSlotPassed(dateStr, a.time, liveNow || new Date())
+                          );
                           if (firstFree) {
+                            if (scannedTime && firstFree.time !== scannedTime) setScreenshotVerified(false);
                             setSlotForm((prev) => ({ ...prev, scheduled_time: firstFree.time }));
                           }
                         }}
@@ -1333,19 +1377,15 @@ export default function CandidatePortal() {
                   })}
                 </div>
 
-                {/* Manual Date Input */}
-                <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-zinc-800/80">
-                  <span className="text-zinc-400 font-medium">Or enter date manually:</span>
-                  <input
-                    type="date"
-                    min={todayStr || undefined}
+                {/* Visual Popup Calendar Picker */}
+                <div className="pt-1.5 border-t border-zinc-800/80">
+                  <VisualDatePickerButton
                     value={slotForm.scheduled_date}
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        setSlotForm((prev) => ({ ...prev, scheduled_date: e.target.value }));
-                      }
+                    todayStr={todayStr}
+                    onChange={(newDate) => {
+                      if (scannedDate && newDate !== scannedDate) setScreenshotVerified(false);
+                      setSlotForm((prev) => ({ ...prev, scheduled_date: newDate }));
                     }}
-                    className="bg-black border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white font-mono focus:border-zinc-500 focus:outline-none"
                   />
                 </div>
               </div>
@@ -1364,34 +1404,41 @@ export default function CandidatePortal() {
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 max-h-36 overflow-y-auto p-1.5 bg-black/60 border border-zinc-800 rounded-xl">
                   {getTimeSlotsAvailability(slotForm.scheduled_date, allSlots).map(
                     ({ time, isBooked, conflictInfo }) => {
-                      const isSelected = slotForm.scheduled_time === time;
+                      const passed = isSlotPassed(slotForm.scheduled_date, time, liveNow || new Date());
+                      const isSelected = slotForm.scheduled_time === time && !passed;
                       return (
                         <button
                           key={time}
                           type="button"
-                          onClick={() =>
-                            setSlotForm((prev) => ({ ...prev, scheduled_time: time }))
-                          }
-                          title={isBooked ? `Clash: ${conflictInfo}` : undefined}
-                          className={`py-1.5 px-1 rounded-xl text-center border text-[11px] font-mono transition-all flex flex-col items-center justify-center cursor-pointer ${
-                            isSelected
-                              ? 'bg-white text-black font-extrabold border-white shadow-md'
+                          disabled={passed}
+                          onClick={() => {
+                            if (scannedTime && time !== scannedTime) setScreenshotVerified(false);
+                            setSlotForm((prev) => ({ ...prev, scheduled_time: time }));
+                          }}
+                          title={passed ? 'Time has passed' : isBooked ? `Clash: ${conflictInfo}` : undefined}
+                          className={`py-1.5 px-1 rounded-xl text-center border text-[11px] font-mono transition-all flex flex-col items-center justify-center ${
+                            passed
+                              ? 'bg-zinc-950 border-zinc-900 text-zinc-600 opacity-45 cursor-not-allowed'
+                              : isSelected
+                              ? 'bg-white text-black font-extrabold border-white shadow-md cursor-pointer'
                               : isBooked
-                              ? 'bg-zinc-950 border-red-900/40 text-red-400/80 hover:border-red-700'
-                              : 'bg-black border-zinc-800 text-zinc-300 hover:border-zinc-600 hover:text-white'
+                              ? 'bg-zinc-950 border-red-900/40 text-red-400/80 hover:border-red-700 cursor-pointer'
+                              : 'bg-black border-zinc-800 text-zinc-300 hover:border-zinc-600 hover:text-white cursor-pointer'
                           }`}
                         >
                           <span>{time.replace(' IST', '')}</span>
                           <span
                             className={`text-[9px] mt-0.5 ${
-                              isSelected
+                              passed
+                                ? 'text-zinc-600'
+                                : isSelected
                                 ? 'text-zinc-800 font-bold'
                                 : isBooked
                                 ? 'text-red-400 font-semibold'
                                 : 'text-zinc-500'
                             }`}
                           >
-                            {isBooked ? 'Clash' : 'Free'}
+                            {passed ? 'Passed' : isBooked ? 'Clash' : 'Free'}
                           </span>
                         </button>
                       );
@@ -1399,15 +1446,16 @@ export default function CandidatePortal() {
                   )}
                 </div>
 
-                {/* Manual Time Input */}
-                <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-zinc-800/80 gap-2">
-                  <span className="text-zinc-400 font-medium shrink-0">Or enter time manually:</span>
-                  <input
-                    type="text"
+                {/* Visual Popup Time Picker */}
+                <div className="pt-1.5 border-t border-zinc-800/80">
+                  <VisualTimePickerButton
                     value={slotForm.scheduled_time}
-                    onChange={(e) => setSlotForm((prev) => ({ ...prev, scheduled_time: e.target.value }))}
-                    placeholder="e.g. 04:30 PM IST"
-                    className="bg-black border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white font-mono focus:border-zinc-500 focus:outline-none flex-1 max-w-[180px] text-right placeholder:text-zinc-600"
+                    selectedDate={slotForm.scheduled_date}
+                    now={liveNow}
+                    onChange={(newTime) => {
+                      if (scannedTime && newTime !== scannedTime) setScreenshotVerified(false);
+                      setSlotForm((prev) => ({ ...prev, scheduled_time: newTime }));
+                    }}
                   />
                 </div>
 
@@ -1463,6 +1511,7 @@ export default function CandidatePortal() {
                 )}
               </button>
             </form>
+            )}
           </div>
         </div>
       )}
@@ -1620,19 +1669,12 @@ export default function CandidatePortal() {
                   })}
                 </div>
 
-                {/* Manual Date Input */}
-                <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-zinc-800/80">
-                  <span className="text-zinc-400 font-medium">Or enter date manually:</span>
-                  <input
-                    type="date"
-                    min={todayStr || undefined}
+                {/* Visual Popup Calendar Picker */}
+                <div className="pt-1.5 border-t border-zinc-800/80">
+                  <VisualDatePickerButton
                     value={editMySlotForm.scheduled_date}
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        setEditMySlotForm((prev) => ({ ...prev, scheduled_date: e.target.value }));
-                      }
-                    }}
-                    className="bg-black border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white font-mono focus:border-zinc-500 focus:outline-none"
+                    todayStr={todayStr}
+                    onChange={(newDate) => setEditMySlotForm((prev) => ({ ...prev, scheduled_date: newDate }))}
                   />
                 </div>
               </div>
@@ -1651,34 +1693,40 @@ export default function CandidatePortal() {
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 max-h-36 overflow-y-auto p-1.5 bg-black/60 border border-zinc-800 rounded-xl">
                   {getTimeSlotsAvailability(editMySlotForm.scheduled_date, allSlots, editingMySlot.id).map(
                     ({ time, isBooked, conflictInfo }) => {
-                      const isSelected = editMySlotForm.scheduled_time === time;
+                      const passed = isSlotPassed(editMySlotForm.scheduled_date, time, liveNow || new Date());
+                      const isSelected = editMySlotForm.scheduled_time === time && !passed;
                       return (
                         <button
                           key={time}
                           type="button"
+                          disabled={passed}
                           onClick={() =>
                             setEditMySlotForm((prev) => ({ ...prev, scheduled_time: time }))
                           }
-                          title={isBooked ? `Clash: ${conflictInfo}` : undefined}
-                          className={`py-1.5 px-1 rounded-xl text-center border text-[11px] font-mono transition-all flex flex-col items-center justify-center cursor-pointer ${
-                            isSelected
-                              ? 'bg-white text-black font-extrabold border-white shadow-md'
+                          title={passed ? 'Time has passed' : isBooked ? `Clash: ${conflictInfo}` : undefined}
+                          className={`py-1.5 px-1 rounded-xl text-center border text-[11px] font-mono transition-all flex flex-col items-center justify-center ${
+                            passed
+                              ? 'bg-zinc-950 border-zinc-900 text-zinc-600 opacity-45 cursor-not-allowed'
+                              : isSelected
+                              ? 'bg-white text-black font-extrabold border-white shadow-md cursor-pointer'
                               : isBooked
-                              ? 'bg-zinc-950 border-red-900/40 text-red-400/80 hover:border-red-700'
-                              : 'bg-black border-zinc-800 text-zinc-300 hover:border-zinc-600 hover:text-white'
+                              ? 'bg-zinc-950 border-red-900/40 text-red-400/80 hover:border-red-700 cursor-pointer'
+                              : 'bg-black border-zinc-800 text-zinc-300 hover:border-zinc-600 hover:text-white cursor-pointer'
                           }`}
                         >
                           <span>{time.replace(' IST', '')}</span>
                           <span
                             className={`text-[9px] mt-0.5 ${
-                              isSelected
+                              passed
+                                ? 'text-zinc-600'
+                                : isSelected
                                 ? 'text-zinc-800 font-bold'
                                 : isBooked
                                 ? 'text-red-400 font-semibold'
                                 : 'text-zinc-500'
                             }`}
                           >
-                            {isBooked ? 'Clash' : 'Free'}
+                            {passed ? 'Passed' : isBooked ? 'Clash' : 'Free'}
                           </span>
                         </button>
                       );
@@ -1686,15 +1734,13 @@ export default function CandidatePortal() {
                   )}
                 </div>
 
-                {/* Manual Time Input */}
-                <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-zinc-800/80 gap-2">
-                  <span className="text-zinc-400 font-medium shrink-0">Or enter time manually:</span>
-                  <input
-                    type="text"
+                {/* Visual Popup Time Picker */}
+                <div className="pt-1.5 border-t border-zinc-800/80">
+                  <VisualTimePickerButton
                     value={editMySlotForm.scheduled_time}
-                    onChange={(e) => setEditMySlotForm((prev) => ({ ...prev, scheduled_time: e.target.value }))}
-                    placeholder="e.g. 04:30 PM IST"
-                    className="bg-black border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white font-mono focus:border-zinc-500 focus:outline-none flex-1 max-w-[180px] text-right placeholder:text-zinc-600"
+                    selectedDate={editMySlotForm.scheduled_date}
+                    now={liveNow}
+                    onChange={(newTime) => setEditMySlotForm((prev) => ({ ...prev, scheduled_time: newTime }))}
                   />
                 </div>
 

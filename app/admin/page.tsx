@@ -41,7 +41,7 @@ import {
   STANDARD_TIME_SLOTS
 } from '@/lib/slotCollision';
 import { parseSlotProof, SlotProofMetadata } from '@/lib/inviteProof';
-import { getUpcomingDates, getTodayDateStr, DEFAULT_SLOT_TIME, useLiveUpcomingDates } from '@/lib/dates';
+import { getUpcomingDates, getTodayDateStr, DEFAULT_SLOT_TIME, useLiveUpcomingDates, getSlotTimestampMs } from '@/lib/dates';
 
 // Initial Empty States for Production
 const INITIAL_MOCK_LEADS: DatabaseLead[] = [];
@@ -160,8 +160,33 @@ export default function MobileAdminCommandCenter() {
     slot: DatabaseInterviewSlot;
     proof: SlotProofMetadata;
   } | null>(null);
+  const [lightboxSlot, setLightboxSlot] = useState<DatabaseInterviewSlot | null>(null);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [isLoadingLightbox, setIsLoadingLightbox] = useState(false);
 
-  // Restore auth
+  const handleOpenScreenshotLightbox = async (slot: DatabaseInterviewSlot) => {
+    if (!slot.screenshot_path) return;
+    setLightboxSlot(slot);
+    setLightboxUrl(null);
+    setIsLoadingLightbox(true);
+    try {
+      const res = await fetch(`/api/screenshot-url?path=${encodeURIComponent(slot.screenshot_path)}`);
+      const json = await res.json();
+      if (json.success && json.url) {
+        setLightboxUrl(json.url);
+      } else {
+        showToast('Could not load screenshot.');
+        setLightboxSlot(null);
+      }
+    } catch {
+      showToast('Failed to load screenshot.');
+      setLightboxSlot(null);
+    } finally {
+      setIsLoadingLightbox(false);
+    }
+  };
+
+  // Restore auth & trigger fire-and-forget screenshot cleanup
   useEffect(() => {
     try {
       if (sessionStorage.getItem('cf_admin_auth') === 'true') {
@@ -170,6 +195,7 @@ export default function MobileAdminCommandCenter() {
     } catch {
       // ignore
     }
+    void fetch('/api/cleanup-screenshots', { method: 'POST' }).catch(() => {});
   }, []);
 
   const showToast = (msg: string) => {
@@ -391,7 +417,7 @@ export default function MobileAdminCommandCenter() {
             current_ctc_lpa: client.current_ctc_lpa || '12.0',
             notice_period: '30 Days',
             willing_to_invest: 'Yes',
-            booking_date: new Date().toISOString().split('T')[0],
+            booking_date: getTodayDateStr(),
             booking_time: '12:00 PM IST',
             status: 'Pending Verification',
             notes: client.notes,
@@ -413,7 +439,7 @@ export default function MobileAdminCommandCenter() {
           current_ctc_lpa: client.current_ctc_lpa || '12.0',
           notice_period: '30 Days',
           willing_to_invest: 'Yes',
-          booking_date: new Date().toISOString().split('T')[0],
+          booking_date: getTodayDateStr(),
           booking_time: '12:00 PM IST',
           status: 'Pending Verification',
           notes: client.notes,
@@ -1090,19 +1116,23 @@ export default function MobileAdminCommandCenter() {
   const activeLeads = leads.filter((l) => l.status !== 'Converted');
   const convertedLeads = leads.filter((l) => l.status === 'Converted');
   const normalizedLeadSearch = leadSearch.trim().toLowerCase();
-  const displayedLeads = leads.filter((l) => {
-    if (leadFilter === 'active' && l.status === 'Converted') return false;
-    if (leadFilter === 'converted' && l.status !== 'Converted') return false;
-    if (normalizedLeadSearch && !(l.full_name || '').toLowerCase().includes(normalizedLeadSearch)) {
-      return false;
-    }
-    return true;
-  });
+  const displayedLeads = [...leads]
+    .filter((l) => {
+      if (leadFilter === 'active' && l.status === 'Converted') return false;
+      if (leadFilter === 'converted' && l.status !== 'Converted') return false;
+      if (normalizedLeadSearch && !(l.full_name || '').toLowerCase().includes(normalizedLeadSearch)) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
 
   const normalizedCandidateSearch = candidateSearch.trim().toLowerCase();
-  const filteredClients = clients.filter(
-    (c) => !normalizedCandidateSearch || (c.full_name || '').toLowerCase().includes(normalizedCandidateSearch)
-  );
+  const filteredClients = [...clients]
+    .filter(
+      (c) => !normalizedCandidateSearch || (c.full_name || '').toLowerCase().includes(normalizedCandidateSearch)
+    )
+    .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
 
   // Helper to reliably distinguish Emergency/Instant per-round slots vs Enrolled Retainer Candidates
   const isEmergencySlot = (slot: DatabaseInterviewSlot): boolean => {
@@ -1127,18 +1157,24 @@ export default function MobileAdminCommandCenter() {
   const emergencySlotsCount = slots.filter(isEmergencySlot).length;
   const candidateSlotsCount = slots.length - emergencySlotsCount;
 
-  // Filter slots by Admin selection and company search
+  // Filter slots by Admin selection and company search, sorted most recent to oldest
   const normalizedInterviewSearch = interviewSearch.trim().toLowerCase();
-  const filteredSlots = slots.filter((slot) => {
-    if (slotFilter === 'emergency' && !isEmergencySlot(slot)) return false;
-    if (slotFilter === 'candidates' && isEmergencySlot(slot)) return false;
-    if (normalizedInterviewSearch && !(slot.company_name || '').toLowerCase().includes(normalizedInterviewSearch)) {
-      return false;
-    }
-    return true;
-  });
+  const filteredSlots = [...slots]
+    .filter((slot) => {
+      if (slotFilter === 'emergency' && !isEmergencySlot(slot)) return false;
+      if (slotFilter === 'candidates' && isEmergencySlot(slot)) return false;
+      if (normalizedInterviewSearch && !(slot.company_name || '').toLowerCase().includes(normalizedInterviewSearch)) {
+        return false;
+      }
+      return true;
+    })
+    .sort(
+      (a, b) =>
+        getSlotTimestampMs(b.scheduled_date, b.scheduled_time, b.created_at) -
+        getSlotTimestampMs(a.scheduled_date, a.scheduled_time, a.created_at)
+    );
 
-  // Group filtered slots by date
+  // Group filtered slots by date (already ordered most recent to oldest)
   const slotsGroupedByDate = filteredSlots.reduce<Record<string, DatabaseInterviewSlot[]>>((acc, slot) => {
     const d = slot.scheduled_date || 'Unscheduled';
     if (!acc[d]) acc[d] = [];
@@ -1563,30 +1599,47 @@ export default function MobileAdminCommandCenter() {
                                         </span>
                                       )}
 
-                                      {/* Combined Verified Screenshot ~ with view emoji button */}
-                                      {slotProof.hasScreenshot ? (
-                                        slotProof.screenshotPreviewUrl && !slotProof.isExpired ? (
-                                          <button
-                                            type="button"
-                                            onClick={() => setViewingProofSlot({ slot, proof: slotProof })}
-                                            className="text-[10px] text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-0.5 rounded-md font-bold border border-emerald-500/30 flex items-center gap-1 transition-colors cursor-pointer"
-                                            title="View verified screenshot"
-                                          >
-                                            <span>👁️ Verified Screenshot</span>
-                                            <span className="text-[9px] text-emerald-400/80 font-mono">
-                                              ({slotProof.confidence || 95}%)
-                                            </span>
-                                          </button>
-                                        ) : (
-                                          <span className="text-[10px] text-zinc-500 font-mono">
-                                            (Screenshot purged after 24h)
-                                          </span>
-                                        )
+                                      {/* Verification Badge & Screenshot Inspection */}
+                                      {slot.screenshot_verified || slotProof.hasScreenshot ? (
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/30">
+                                          <CheckCircle2 className="w-3 h-3" />
+                                          Verified
+                                        </span>
                                       ) : (
-                                        <span className="text-[10px] text-amber-400/90 bg-amber-500/10 px-1.5 py-0.5 rounded font-bold border border-amber-500/30 inline-flex items-center gap-1">
-                                          ⚠️ Unverified (No Screenshot Attached)
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/30">
+                                          <AlertTriangle className="w-3 h-3" />
+                                          Unverified
                                         </span>
                                       )}
+
+                                      {slot.screenshot_path ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenScreenshotLightbox(slot)}
+                                          className="text-[10px] text-white hover:text-emerald-300 bg-zinc-900 hover:bg-zinc-800 px-2 py-0.5 rounded-md font-bold border border-zinc-700 flex items-center gap-1 transition-colors cursor-pointer"
+                                          title="Inspect uploaded screenshot"
+                                        >
+                                          <Eye className="w-3 h-3" />
+                                          <span>View Screenshot</span>
+                                        </button>
+                                      ) : slot.screenshot_expires_at && new Date(slot.screenshot_expires_at).getTime() < Date.now() ? (
+                                        <span className="text-[10px] text-zinc-500 bg-zinc-900/70 px-2 py-0.5 rounded-md border border-zinc-800 font-medium">
+                                          Screenshot auto-deleted (24h passed)
+                                        </span>
+                                      ) : slotProof.hasScreenshot && slotProof.screenshotPreviewUrl && !slotProof.isExpired ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => setViewingProofSlot({ slot, proof: slotProof })}
+                                          className="text-[10px] text-white hover:text-emerald-300 bg-zinc-900 hover:bg-zinc-800 px-2 py-0.5 rounded-md font-bold border border-zinc-700 flex items-center gap-1 transition-colors cursor-pointer"
+                                        >
+                                          <Eye className="w-3 h-3" />
+                                          <span>View Screenshot</span>
+                                        </button>
+                                      ) : slotProof.hasScreenshot && slotProof.isExpired ? (
+                                        <span className="text-[10px] text-zinc-500 bg-zinc-900/70 px-2 py-0.5 rounded-md border border-zinc-800 font-medium">
+                                          Screenshot auto-deleted (24h passed)
+                                        </span>
+                                      ) : null}
                                     </div>
                                   </div>
 
@@ -3208,6 +3261,77 @@ export default function MobileAdminCommandCenter() {
                   </button>
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* ======================================================== */}
+      {/* FULL-SIZE STORAGE SCREENSHOT LIGHTBOX MODAL              */}
+      {/* ======================================================== */}
+      {lightboxSlot && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/90 backdrop-blur-sm"
+          onClick={() => setLightboxSlot(null)}
+        >
+          <div
+            className="bg-[#111113] border border-zinc-800 rounded-3xl p-4 sm:p-6 max-w-3xl w-full shadow-2xl space-y-4 max-h-[92vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-zinc-800">
+              <div>
+                <h2 className="text-sm sm:text-base font-extrabold text-white">
+                  {lightboxSlot.company_name} · {lightboxSlot.round_type}
+                </h2>
+                <p className="text-xs text-zinc-400 font-mono">
+                  {lightboxSlot.scheduled_date} at {lightboxSlot.scheduled_time}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightboxSlot(null)}
+                className="p-2 text-zinc-400 hover:text-white rounded-xl bg-zinc-900 border border-zinc-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-auto flex items-center justify-center bg-black rounded-2xl border border-zinc-800 p-2 min-h-[240px]">
+              {isLoadingLightbox ? (
+                <div className="flex items-center gap-2 text-xs text-zinc-400 py-12">
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <span>Loading screenshot from secure storage...</span>
+                </div>
+              ) : lightboxUrl ? (
+                <img
+                  src={lightboxUrl}
+                  alt="Interview screenshot proof"
+                  className="max-w-full max-h-[65vh] object-contain rounded-xl"
+                />
+              ) : (
+                <span className="text-xs text-zinc-500">Screenshot unavailable.</span>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setLightboxSlot(null)}
+                className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 font-bold text-xs rounded-xl border border-zinc-800 cursor-pointer"
+              >
+                Close
+              </button>
+              {lightboxSlot.status !== 'approved' && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await handleSetSlotStatus(lightboxSlot.id, 'approved');
+                    setLightboxSlot(null);
+                  }}
+                  className="px-4 py-2 bg-emerald-400 hover:bg-emerald-300 text-black font-extrabold text-xs rounded-xl cursor-pointer"
+                >
+                  ✓ Approve Slot
+                </button>
+              )}
             </div>
           </div>
         </div>
