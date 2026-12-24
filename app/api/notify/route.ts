@@ -110,10 +110,22 @@ export async function POST(request: Request) {
       body: JSON.stringify(requestBody),
     });
 
-    const responseData = await res.json().catch(() => ({}));
+    const rawText = await res.text();
+    let responseData: Record<string, unknown> = {};
+    try {
+      responseData = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      responseData = { raw: rawText };
+    }
 
     if (!res.ok) {
-      console.error('❌ Meta WhatsApp Cloud API error:', responseData);
+      console.error('❌ Meta WhatsApp Cloud API error:', {
+        type: type || 'general',
+        httpStatus: res.status,
+        phoneNumberId,
+        adminPhoneNumber,
+        error: responseData,
+      });
       return NextResponse.json(
         {
           success: false,
@@ -124,9 +136,28 @@ export async function POST(request: Request) {
       );
     }
 
+    const messages = Array.isArray(responseData?.messages) ? responseData.messages : [];
+    const messageId = (messages[0] as { id?: string } | undefined)?.id;
+
+    if (!messageId) {
+      console.error('❌ Meta WhatsApp Cloud API returned 200 without message ID:', {
+        type: type || 'general',
+        responseData,
+      });
+      return NextResponse.json(
+        {
+          success: false,
+          status: res.status,
+          error: 'Missing message ID in Meta response',
+          response: responseData,
+        },
+        { status: 200 }
+      );
+    }
+
     return NextResponse.json({
       success: true,
-      messageId: responseData?.messages?.[0]?.id,
+      messageId,
     });
   } catch (error) {
     // Non-blocking catch to protect frontend user flow

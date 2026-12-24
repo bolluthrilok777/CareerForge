@@ -3,20 +3,31 @@
  */
 export function triggerWhatsAppAlert(
   type: 'new_lead' | 'emergency_booking' | 'client_slot_request' | 'client_slot_rescheduled',
-  data: Record<string, any>
+  data: Record<string, unknown>
 ) {
   try {
-    fetch('/api/notify', {
+    void fetch('/api/notify', {
       method: 'POST',
+      keepalive: true,
       headers: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ type, data }),
-    }).catch((err) => {
-      // Non-blocking silent error catch
-      console.warn('WhatsApp alert failed silently:', err);
-    });
-  } catch {
-    // Non-blocking safeguard
+    })
+      .then(async (res) => {
+        const resData = await res.json().catch(() => null);
+        if (!res.ok || !resData?.success) {
+          console.error('WhatsApp alert failed:', {
+            type,
+            status: res.status,
+            response: resData,
+          });
+        }
+      })
+      .catch((err) => {
+        console.error('WhatsApp alert request failed:', { type, error: err });
+      });
+  } catch (err) {
+    console.error('WhatsApp alert trigger failed:', { type, error: err });
   }
 }
