@@ -670,7 +670,7 @@ export default function CandidatePortal() {
               Candidate Portal
             </span>
             <h1 className="text-3xl font-extrabold tracking-tight text-white">
-              CareerForge
+              T-Spark
             </h1>
             <p className="text-xs text-zinc-400 mt-1">
               Interview clearance & mentor drills desk
@@ -748,12 +748,12 @@ export default function CandidatePortal() {
       )}
 
       {/* Main Container */}
-      <div className="max-w-md mx-auto px-4 space-y-4">
+      <div className="max-w-md md:max-w-3xl lg:max-w-5xl mx-auto px-4 sm:px-6 space-y-5">
         {/* Top Header Row */}
-        <header className="flex items-center justify-between pb-3.5 border-b border-zinc-800">
+        <header className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-zinc-800">
           <div>
-            <span className="text-xs font-bold text-zinc-400 block">Candidate Profile</span>
-            <h1 className="text-xl font-extrabold text-white tracking-tight">
+            <span className="text-xs font-bold text-zinc-400 block">T-Spark Candidate Profile</span>
+            <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
               {currentClient.full_name}
             </h1>
           </div>
@@ -765,14 +765,18 @@ export default function CandidatePortal() {
             <button
               onClick={handleLogout}
               title="Sign out"
-              className="p-2 text-zinc-400 hover:text-white hover:bg-zinc-900 rounded-xl transition-colors border border-zinc-800"
+              className="p-2.5 text-zinc-400 hover:text-white hover:bg-zinc-900 rounded-xl transition-colors border border-zinc-800 cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
             </button>
           </div>
         </header>
 
-        {/* Candidate Detail Strip with Edit Button */}
+        {/* Responsive 2-column grid on Desktop, stacked on Mobile */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Left Column: Profile, Deliverables, Primary CTA */}
+          <div className="lg:col-span-5 space-y-4">
+            {/* Candidate Detail Strip with Edit Button */}
         <div className="bg-[#111113] border border-zinc-800 rounded-2xl p-3.5 space-y-2 text-xs">
           <div className="flex items-start justify-between gap-2">
             <div>
@@ -894,12 +898,11 @@ export default function CandidatePortal() {
               <ChevronRight className="w-5 h-5" />
             </div>
           </button>
-        </div>
+          </div>
+          </div>
 
-        {/* ======================================================== */}
-        {/* MY SCHEDULED SESSIONS                                    */}
-        {/* ======================================================== */}
-        <section className="space-y-2">
+          {/* Right Column: My Scheduled Sessions */}
+          <section className="lg:col-span-7 space-y-2">
           <div className="flex items-center justify-between px-1">
             <h2 className="text-sm font-extrabold text-white">
               My Scheduled Interviews ({mySlots.length})
@@ -1031,6 +1034,7 @@ export default function CandidatePortal() {
             )}
           </div>
         </section>
+        </div>
 
         {/* ======================================================== */}
         {/* CONFIRMED COHORT SCHEDULE                                */}

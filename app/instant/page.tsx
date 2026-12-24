@@ -392,7 +392,7 @@ export default function InstantEmergencyBookingPage() {
   if (bookedSuccess) {
     return (
       <div className="min-h-screen bg-black text-white flex flex-col justify-center px-4 py-12">
-        <div className="w-full max-w-md mx-auto space-y-5">
+        <div className="w-full max-w-md sm:max-w-lg mx-auto space-y-5">
           <div className="bg-[#111113] border border-zinc-800 rounded-3xl p-6 sm:p-8 text-center space-y-4 shadow-2xl">
             <div className="w-14 h-14 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-2xl flex items-center justify-center mx-auto">
               <Check className="w-8 h-8 stroke-[3]" />
@@ -483,8 +483,8 @@ export default function InstantEmergencyBookingPage() {
 
   // MAIN BOOKING FORM
   return (
-    <div className="min-h-screen bg-black text-white pb-20 pt-6 px-4">
-      <div className="w-full max-w-md mx-auto space-y-5">
+    <div className="min-h-screen bg-black text-white pb-20 pt-6 px-4 sm:px-6">
+      <div className="w-full max-w-md md:max-w-2xl lg:max-w-4xl mx-auto space-y-5">
         {/* Header Strip */}
         <header className="space-y-2 text-center sm:text-left pb-3 border-b border-zinc-800">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30">
@@ -511,8 +511,8 @@ export default function InstantEmergencyBookingPage() {
         {/* ======================================================== */}
         {/* SCREENSHOT DROPZONE (OPTIONAL - NO ASTERISK)             */}
         {/* ======================================================== */}
-        <div className="bg-[#111113] border border-zinc-800 rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl">
-          <div>
+        <div className="bg-[#111113] border border-zinc-800 rounded-3xl p-5 sm:p-6 lg:p-8 shadow-2xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-5">
             <div className="flex items-center justify-between mb-1">
               <label className="text-xs font-bold text-zinc-300">
                 Interview Invite Screenshot
@@ -602,7 +602,7 @@ export default function InstantEmergencyBookingPage() {
           </div>
 
           {/* Candidate Form Fields */}
-          <form onSubmit={handleSubmit} className="space-y-4 pt-2 border-t border-zinc-800/80">
+          <form onSubmit={handleSubmit} className="lg:col-span-7 space-y-4 pt-4 border-t border-zinc-800/80 lg:pt-0 lg:border-t-0 lg:border-l lg:pl-6">
             {/* Candidate Details */}
             <div>
               <label className="block text-xs font-bold text-zinc-300 mb-1">

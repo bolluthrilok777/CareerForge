@@ -746,7 +746,7 @@ export default function SocialAdLandingPage() {
         </div>
       </section>
 
-      {/* Comparison: The Old Way vs The CareerForge Engine */}
+      {/* Comparison: The Old Way vs The T-Spark Engine */}
       <section className="py-16 bg-slate-950/70 border-b border-slate-800/80">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-2xl mx-auto mb-10">
@@ -784,11 +784,11 @@ export default function SocialAdLandingPage() {
               </ul>
             </div>
 
-            {/* The CareerForge Way */}
+            {/* The T-Spark Way */}
             <div className="p-6 rounded-2xl bg-emerald-950/20 border border-emerald-500/40 space-y-4 shadow-lg shadow-emerald-950/20">
               <div className="flex items-center gap-2 text-emerald-400 text-sm font-bold uppercase tracking-wider">
                 <CheckCircle2 className="h-4 w-4" />
-                <span>The CareerForge Clearance Engine</span>
+                <span>The T-Spark Clearance Engine</span>
               </div>
               <ul className="space-y-3 text-xs text-slate-200">
                 <li className="flex items-start gap-2.5">

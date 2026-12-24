@@ -9,7 +9,7 @@ export default function Navbar() {
   const pathname = usePathname();
 
   // On Admin Command Center and Candidate Portal, do not render the public marketing navbar.
-  if (pathname && (pathname.startsWith('/admin') || pathname.startsWith('/portal') || pathname.startsWith('/instant'))) {
+  if (pathname && (pathname.startsWith('/admin') || pathname.startsWith('/candidate') || pathname.startsWith('/instant'))) {
     return null;
   }
 
@@ -23,7 +23,7 @@ export default function Navbar() {
           </div>
           <div className="flex flex-col">
             <span className="font-extrabold text-lg tracking-tight text-white">
-              CareerForge
+              T-Spark
             </span>
             <span className="text-[10px] text-emerald-400 font-semibold tracking-wider uppercase -mt-1 flex items-center gap-1">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>

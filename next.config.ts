@@ -7,6 +7,20 @@ const nextConfig: NextConfig = {
   experimental: {
     agentUpgrade: "security",
   },
+  async redirects() {
+    return [
+      {
+        source: "/portal",
+        destination: "/candidate",
+        permanent: true,
+      },
+      {
+        source: "/portal/:path*",
+        destination: "/candidate/:path*",
+        permanent: true,
+      },
+    ];
+  },
   turbopack: {
     rules: {
       "*.css": {

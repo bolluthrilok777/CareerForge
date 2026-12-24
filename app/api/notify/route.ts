@@ -184,7 +184,7 @@ export async function POST(request: Request) {
     } else if (data.message || data.body || payload.message || payload.body) {
       messageText = data.message || data.body || payload.message || payload.body;
     } else {
-      messageText = `🔔 *CAREERFORGE ALERT*\nNew operational event received (${eventType}).`;
+      messageText = `🔔 *T-SPARK ALERT*\nNew operational event received (${eventType}).`;
     }
 
     const [whatsappSettled, telegramSettled] = await Promise.allSettled([
@@ -257,7 +257,7 @@ export async function GET() {
 
   return NextResponse.json({
     status: 'online',
-    service: 'CareerForge Notification Service (WhatsApp + Telegram)',
+    service: 'T-Spark Notification Service (WhatsApp + Telegram)',
     whatsappConfigured: hasToken && phoneNumberId !== 'Not set' && adminPhoneNumber !== 'Not set',
     telegramConfigured: hasTelegramToken && hasTelegramChatId,
     phone_number_id: phoneNumberId,

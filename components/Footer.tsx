@@ -9,7 +9,7 @@ export default function Footer() {
   const pathname = usePathname();
 
   // On Admin Command Center and Candidate Portal, do not render the marketing footer.
-  if (pathname && (pathname.startsWith('/admin') || pathname.startsWith('/portal') || pathname.startsWith('/instant'))) {
+  if (pathname && (pathname.startsWith('/admin') || pathname.startsWith('/candidate') || pathname.startsWith('/instant'))) {
     return null;
   }
 
@@ -17,7 +17,7 @@ export default function Footer() {
   return (
     <footer className="border-t border-zinc-800 bg-black py-8 text-center text-xs text-zinc-500">
       <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-        <p>© 2026 CareerForge. 1-on-1 Interview Clearance & Placement Management.</p>
+        <p>© 2026 T-Spark. 1-on-1 Interview Clearance & Placement Management.</p>
         <div className="flex items-center gap-4 text-zinc-400">
           <span className="inline-flex items-center gap-1.5 text-emerald-400 font-medium">
             <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span>

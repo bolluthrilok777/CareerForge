@@ -24,7 +24,8 @@ import {
   Zap,
   Plus,
   Eye,
-  CheckCircle2
+  CheckCircle2,
+  Search
 } from 'lucide-react';
 import {
   supabase,
@@ -67,6 +68,9 @@ export default function MobileAdminCommandCenter() {
   // Tab: 'slots' | 'clients' | 'leads'
   const [activeTab, setActiveTab] = useState<'slots' | 'clients' | 'leads'>('slots');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [interviewSearch, setInterviewSearch] = useState('');
+  const [candidateSearch, setCandidateSearch] = useState('');
+  const [leadSearch, setLeadSearch] = useState('');
 
   // Data States
   const [leads, setLeads] = useState<DatabaseLead[]>(INITIAL_MOCK_LEADS);
@@ -1085,11 +1089,20 @@ export default function MobileAdminCommandCenter() {
 
   const activeLeads = leads.filter((l) => l.status !== 'Converted');
   const convertedLeads = leads.filter((l) => l.status === 'Converted');
+  const normalizedLeadSearch = leadSearch.trim().toLowerCase();
   const displayedLeads = leads.filter((l) => {
-    if (leadFilter === 'active') return l.status !== 'Converted';
-    if (leadFilter === 'converted') return l.status === 'Converted';
+    if (leadFilter === 'active' && l.status === 'Converted') return false;
+    if (leadFilter === 'converted' && l.status !== 'Converted') return false;
+    if (normalizedLeadSearch && !(l.full_name || '').toLowerCase().includes(normalizedLeadSearch)) {
+      return false;
+    }
     return true;
   });
+
+  const normalizedCandidateSearch = candidateSearch.trim().toLowerCase();
+  const filteredClients = clients.filter(
+    (c) => !normalizedCandidateSearch || (c.full_name || '').toLowerCase().includes(normalizedCandidateSearch)
+  );
 
   // Helper to reliably distinguish Emergency/Instant per-round slots vs Enrolled Retainer Candidates
   const isEmergencySlot = (slot: DatabaseInterviewSlot): boolean => {
@@ -1114,10 +1127,14 @@ export default function MobileAdminCommandCenter() {
   const emergencySlotsCount = slots.filter(isEmergencySlot).length;
   const candidateSlotsCount = slots.length - emergencySlotsCount;
 
-  // Filter slots by Admin selection
+  // Filter slots by Admin selection and company search
+  const normalizedInterviewSearch = interviewSearch.trim().toLowerCase();
   const filteredSlots = slots.filter((slot) => {
-    if (slotFilter === 'emergency') return isEmergencySlot(slot);
-    if (slotFilter === 'candidates') return !isEmergencySlot(slot);
+    if (slotFilter === 'emergency' && !isEmergencySlot(slot)) return false;
+    if (slotFilter === 'candidates' && isEmergencySlot(slot)) return false;
+    if (normalizedInterviewSearch && !(slot.company_name || '').toLowerCase().includes(normalizedInterviewSearch)) {
+      return false;
+    }
     return true;
   });
 
@@ -1221,32 +1238,45 @@ export default function MobileAdminCommandCenter() {
       )}
 
       {/* Main Container */}
-      <div className="max-w-md mx-auto px-4 space-y-4">
+      <div className="max-w-md md:max-w-3xl lg:max-w-6xl mx-auto px-4 sm:px-6 space-y-5">
         {/* Top Header */}
-        <header className="flex items-center justify-between pb-3.5 border-b border-zinc-800">
+        <header className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-zinc-800">
           <div>
-            <span className="text-xs font-bold text-zinc-400 block">Operations Desk</span>
-            <h1 className="text-xl font-extrabold text-white tracking-tight">
+            <span className="text-xs font-bold text-zinc-400 block">T-Spark Operations Desk</span>
+            <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
               Control Center
             </h1>
           </div>
-          <button
-            onClick={handleAdminLogout}
-            title="Sign out"
-            className="p-2 text-zinc-400 hover:text-white hover:bg-zinc-900 rounded-xl transition-colors border border-zinc-800"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setEmergencyError(null);
+                setIsEmergencyModalOpen(true);
+              }}
+              className="hidden sm:inline-flex bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-black font-extrabold text-xs py-2.5 px-4 rounded-xl items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 transition-all border border-emerald-400/50 cursor-pointer"
+            >
+              <Zap className="w-4 h-4 fill-black" />
+              <span>+ Emergency Slot Booking</span>
+            </button>
+            <button
+              onClick={handleAdminLogout}
+              title="Sign out"
+              className="p-2.5 text-zinc-400 hover:text-white hover:bg-zinc-900 rounded-xl transition-colors border border-zinc-800 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </header>
 
-        {/* PROMINENT EMERGENCY / PER-ROUND BOOKING BUTTON */}
+        {/* PROMINENT EMERGENCY / PER-ROUND BOOKING BUTTON (Mobile) */}
         <button
           type="button"
           onClick={() => {
             setEmergencyError(null);
             setIsEmergencyModalOpen(true);
           }}
-          className="w-full bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-black font-extrabold text-xs py-3 px-4 rounded-2xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 transition-all border border-emerald-400/50 cursor-pointer"
+          className="sm:hidden w-full bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-black font-extrabold text-xs py-3 px-4 rounded-2xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 transition-all border border-emerald-400/50 cursor-pointer"
         >
           <Zap className="w-4 h-4 fill-black" />
           <span>+ Emergency Slot Booking (Registered / Single Round)</span>
@@ -1265,57 +1295,60 @@ export default function MobileAdminCommandCenter() {
             </span>
           </div>
 
-          {/* Row 1: Overall Operations Counts */}
-          <div className="grid grid-cols-3 gap-2 text-center">
-            <div className="bg-black/60 border border-zinc-800 rounded-xl p-2.5">
-              <span className="block text-[10px] font-bold text-zinc-400 uppercase">
-                Total Candidates
-              </span>
-              <strong className="block text-xl font-extrabold font-mono text-white mt-0.5">
-                {totalCandidatesCount}
-              </strong>
+          {/* Analytics Summary Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5">
+            {/* Row 1: Overall Operations Counts */}
+            <div className="lg:col-span-7 grid grid-cols-3 gap-2 text-center">
+              <div className="bg-black/60 border border-zinc-800 rounded-xl p-2.5">
+                <span className="block text-[10px] font-bold text-zinc-400 uppercase">
+                  Total Candidates
+                </span>
+                <strong className="block text-xl font-extrabold font-mono text-white mt-0.5">
+                  {totalCandidatesCount}
+                </strong>
+              </div>
+              <div className="bg-black/60 border border-zinc-800 rounded-xl p-2.5">
+                <span className="block text-[10px] font-bold text-zinc-400 uppercase">
+                  Total Leads
+                </span>
+                <strong className="block text-xl font-extrabold font-mono text-white mt-0.5">
+                  {totalLeadsCount}
+                </strong>
+              </div>
+              <div className="bg-black/60 border border-zinc-800 rounded-xl p-2.5">
+                <span className="block text-[10px] font-bold text-zinc-400 uppercase">
+                  Total Interviews
+                </span>
+                <strong className="block text-xl font-extrabold font-mono text-white mt-0.5">
+                  {totalInterviewsCount}
+                </strong>
+              </div>
             </div>
-            <div className="bg-black/60 border border-zinc-800 rounded-xl p-2.5">
-              <span className="block text-[10px] font-bold text-zinc-400 uppercase">
-                Total Leads
-              </span>
-              <strong className="block text-xl font-extrabold font-mono text-white mt-0.5">
-                {totalLeadsCount}
-              </strong>
-            </div>
-            <div className="bg-black/60 border border-zinc-800 rounded-xl p-2.5">
-              <span className="block text-[10px] font-bold text-zinc-400 uppercase">
-                Total Interviews
-              </span>
-              <strong className="block text-xl font-extrabold font-mono text-white mt-0.5">
-                {totalInterviewsCount}
-              </strong>
-            </div>
-          </div>
 
-          {/* Row 2: Milestone Counts (No currency amounts) */}
-          <div className="grid grid-cols-2 gap-2 text-center pt-1">
-            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-2.5">
-              <span className="block text-[10px] font-extrabold text-emerald-400 uppercase tracking-wide">
-                Registration Verified
-              </span>
-              <strong className="block text-xl font-extrabold font-mono text-emerald-300 mt-0.5">
-                {registrationPaidCount}
-              </strong>
-              <span className="block text-[10px] text-emerald-400/80 mt-0.5 font-medium">
-                Enrolled Candidates
-              </span>
-            </div>
-            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5">
-              <span className="block text-[10px] font-extrabold text-amber-400 uppercase tracking-wide">
-                Offer Stage Cleared
-              </span>
-              <strong className="block text-xl font-extrabold font-mono text-amber-300 mt-0.5">
-                {offerLockedCount}
-              </strong>
-              <span className="block text-[10px] text-amber-400/80 mt-0.5 font-medium">
-                Offer Letter Cleared
-              </span>
+            {/* Row 2: Milestone Counts (No currency amounts) */}
+            <div className="lg:col-span-5 grid grid-cols-2 gap-2 text-center">
+              <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-2.5">
+                <span className="block text-[10px] font-extrabold text-emerald-400 uppercase tracking-wide">
+                  Registration Verified
+                </span>
+                <strong className="block text-xl font-extrabold font-mono text-emerald-300 mt-0.5">
+                  {registrationPaidCount}
+                </strong>
+                <span className="block text-[10px] text-emerald-400/80 mt-0.5 font-medium">
+                  Enrolled Candidates
+                </span>
+              </div>
+              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5">
+                <span className="block text-[10px] font-extrabold text-amber-400 uppercase tracking-wide">
+                  Offer Stage Cleared
+                </span>
+                <strong className="block text-xl font-extrabold font-mono text-amber-300 mt-0.5">
+                  {offerLockedCount}
+                </strong>
+                <span className="block text-[10px] text-amber-400/80 mt-0.5 font-medium">
+                  Offer Letter Cleared
+                </span>
+              </div>
             </div>
           </div>
         </section>
@@ -1436,16 +1469,40 @@ export default function MobileAdminCommandCenter() {
                 </div>
               </div>
 
+              {/* Live Search Bar: Interviews by company name */}
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={interviewSearch}
+                  onChange={(e) => setInterviewSearch(e.target.value)}
+                  placeholder="Search by company name..."
+                  className="w-full bg-black border border-zinc-800 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none transition-colors"
+                />
+                {interviewSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setInterviewSearch('')}
+                    aria-label="Clear interview search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white p-0.5 rounded cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
               {Object.keys(slotsGroupedByDate).length === 0 ? (
                 <div className="text-center py-6 text-xs text-zinc-400">
-                  {slotFilter === 'emergency'
+                  {normalizedInterviewSearch
+                    ? `No interviews match "${interviewSearch.trim()}".`
+                    : slotFilter === 'emergency'
                     ? 'No emergency slots match the current filter.'
                     : slotFilter === 'candidates'
                     ? 'No candidate slots match the current filter.'
                     : 'No interview slots scheduled yet.'}
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                   {Object.entries(slotsGroupedByDate).map(([dateStr, dateSlots]) => {
                     const hasConflict = conflictingDates.has(dateStr);
                     return (
@@ -1608,23 +1665,47 @@ export default function MobileAdminCommandCenter() {
         {activeTab === 'clients' && (
           <div className="space-y-3">
             <div className="bg-[#111113] border border-zinc-800 rounded-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between pb-2 border-b border-zinc-800/80">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2 border-b border-zinc-800/80">
                 <h2 className="text-xs font-extrabold uppercase tracking-wider text-white">
-                  Enrolled Candidates ({clients.length})
+                  Enrolled Candidates ({filteredClients.length}{candidateSearch.trim() ? ` of ${clients.length}` : ''})
                 </h2>
               </div>
 
-              {clients.length === 0 ? (
+              {/* Live Search Bar: Candidates by name */}
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={candidateSearch}
+                  onChange={(e) => setCandidateSearch(e.target.value)}
+                  placeholder="Search by candidate name..."
+                  className="w-full bg-black border border-zinc-800 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none transition-colors"
+                />
+                {candidateSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setCandidateSearch('')}
+                    aria-label="Clear candidate search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white p-0.5 rounded cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {filteredClients.length === 0 ? (
                 <div className="text-center py-6 text-xs text-zinc-400">
-                  No enrolled candidates yet. Convert leads to add candidates.
+                  {normalizedCandidateSearch
+                    ? `No candidates match "${candidateSearch.trim()}".`
+                    : 'No enrolled candidates yet. Convert leads to add candidates.'}
                 </div>
               ) : (
-                <div className="divide-y divide-zinc-800">
-                  {clients.map((c) => {
+                <div className="divide-y divide-zinc-800 lg:divide-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
+                  {filteredClients.map((c) => {
                     const profilesStatus = c.naukri_status || c.profiles_status || 'in_progress';
 
                     return (
-                      <div key={c.id} className="py-3.5 first:pt-0 last:pb-0 space-y-2">
+                      <div key={c.id} className="py-3.5 first:pt-0 last:pb-0 lg:p-3.5 lg:border lg:border-zinc-800/80 lg:bg-black/40 lg:rounded-xl space-y-2">
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <div className="flex items-center gap-1.5 flex-wrap">
@@ -1835,18 +1916,42 @@ export default function MobileAdminCommandCenter() {
                 </div>
               </div>
 
+              {/* Live Search Bar: Leads by candidate name */}
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={leadSearch}
+                  onChange={(e) => setLeadSearch(e.target.value)}
+                  placeholder="Search by candidate name..."
+                  className="w-full bg-black border border-zinc-800 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none transition-colors"
+                />
+                {leadSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setLeadSearch('')}
+                    aria-label="Clear lead search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white p-0.5 rounded cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
               {displayedLeads.length === 0 ? (
                 <div className="text-center py-6 text-xs text-zinc-400">
-                  {leadFilter === 'converted'
+                  {normalizedLeadSearch
+                    ? `No leads match "${leadSearch.trim()}".`
+                    : leadFilter === 'converted'
                     ? 'No converted leads yet. Select "Converted" from dropdown or tap "Convert & Enroll".'
                     : leadFilter === 'active'
                     ? 'No active unconverted leads.'
                     : 'No candidate leads registered yet.'}
                 </div>
               ) : (
-                <div className="divide-y divide-zinc-800">
+                <div className="divide-y divide-zinc-800 lg:divide-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
                   {displayedLeads.map((l) => (
-                    <div key={l.id} className="py-2.5 first:pt-0 last:pb-0 space-y-1">
+                    <div key={l.id} className="py-2.5 first:pt-0 last:pb-0 lg:p-3.5 lg:border lg:border-zinc-800/80 lg:bg-black/40 lg:rounded-xl space-y-1">
                       <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2 flex-wrap">

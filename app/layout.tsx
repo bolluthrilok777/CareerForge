@@ -19,8 +19,16 @@ const fontMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'CareerForge / Support Engine | 1-on-1 Technical Interview Clearance & Placement',
-  description: 'Direct 1-on-1 technical interview clearance, ATS optimization, and transparent milestone placement support (Upfront onboarding + 12% LPA post-offer).',
+  title: 'T-Spark | 1-on-1 Technical Interview Clearance & Placement',
+  description:
+    '1-on-1 technical interview clearance, ATS resume engineering, and transparent placement support for software engineers.',
+  openGraph: {
+    title: 'T-Spark | 1-on-1 Technical Interview Clearance & Placement',
+    description:
+      '1-on-1 technical interview clearance, ATS resume engineering, and transparent placement support for software engineers.',
+    type: 'website',
+    siteName: 'T-Spark',
+  },
 };
 
 export default function RootLayout({
