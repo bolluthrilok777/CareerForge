@@ -42,7 +42,6 @@ import {
   useLiveNow,
   isSlotPassed,
   getSlotTimestampMs,
-  computeScreenshotExpiresAt,
   format24hToSlotTime,
 } from '@/lib/dates';
 import { compressScreenshotFile } from '@/lib/imageCompress';
@@ -229,9 +228,20 @@ export default function CandidatePortal() {
       }
     });
 
+    // 3. Refetch on window focus / tab visibility so Admin toggles reflect immediately
+    const handleFocusRefresh = () => {
+      if (document.visibilityState === 'visible') {
+        loadPortalData();
+      }
+    };
+    window.addEventListener('focus', handleFocusRefresh);
+    document.addEventListener('visibilitychange', handleFocusRefresh);
+
     return () => {
       supabase.removeChannel(realtimeChannel);
       unsubscribe();
+      window.removeEventListener('focus', handleFocusRefresh);
+      document.removeEventListener('visibilitychange', handleFocusRefresh);
     };
   }, [currentClient?.id]);
 
@@ -374,12 +384,15 @@ export default function CandidatePortal() {
     });
   };
 
-  // Smart AI Screenshot Scanner (Compress <500ms -> Upload + Gemini Scan in PARALLEL, hard cap 10s)
+  // Smart AI Screenshot Scanner (Resets all fields -> Compress -> Drive Upload + Gemini Scan in PARALLEL)
   const handleDropInvite = async (file: File) => {
     if (!file || !file.type.startsWith('image/')) {
       showToast('Please select an image file (PNG, JPG, or WEBP).');
       return;
     }
+
+    // 1. Immediately reset ALL booking fields & scan state before starting
+    if (invitePreviewUrl) URL.revokeObjectURL(invitePreviewUrl);
     setInviteFile(file);
     const localUrl = URL.createObjectURL(file);
     setInvitePreviewUrl(localUrl);
@@ -388,18 +401,34 @@ export default function CandidatePortal() {
     setScreenshotVerified(false);
     setScreenshotPath(null);
     setScreenshotStepUnlocked(false);
-    setScanStatusText('Uploading & scanning screenshot... ⚡');
+    setScannedDate(null);
+    setScannedTime(null);
+    setOcrData(null);
+    setIsCustomRound(false);
+    setCustomRoundText('');
+    setSlotForm({
+      company_name: '',
+      round_type: 'Technical Coding L1',
+      scheduled_date: '',
+      scheduled_time: DEFAULT_SLOT_TIME,
+      jd_text: '',
+    });
+    setScanStatusText('Uploading to Drive & scanning screenshot... ⚡');
 
     try {
       const compressedFile = await compressScreenshotFile(file, 1024, 0.7);
+      const cleanDate = getTodayDateStr();
+      const safeName = (currentClient?.full_name || 'Candidate').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const driveFilename = `${cleanDate}_Interview_${safeName}.jpg`;
 
       const uploadForm = new FormData();
       uploadForm.append('file', compressedFile, compressedFile.name);
+      uploadForm.append('filename', driveFilename);
       const scanForm = new FormData();
       scanForm.append('file', compressedFile, compressedFile.name);
 
       const uploadController = new AbortController();
-      const uploadTimeout = setTimeout(() => uploadController.abort(), 10000);
+      const uploadTimeout = setTimeout(() => uploadController.abort(), 15000);
       const scanController = new AbortController();
       const scanTimeout = setTimeout(() => scanController.abort(), 10000);
 
@@ -421,17 +450,15 @@ export default function CandidatePortal() {
       ]);
 
       // 1. Handle Upload Result
-      let uploadedPath: string | null = null;
       if (uploadSettled.status === 'fulfilled' && uploadSettled.value?.success && uploadSettled.value?.screenshot_path) {
-        uploadedPath = uploadSettled.value.screenshot_path;
-        setScreenshotPath(uploadedPath);
+        setScreenshotPath(uploadSettled.value.screenshot_path);
       } else {
         const uploadErr =
           uploadSettled.status === 'rejected'
             ? uploadSettled.reason
             : uploadSettled.value?.error || 'Upload failed';
         console.error('❌ Screenshot upload error:', uploadErr);
-        showToast('Warning: Screenshot storage upload failed, please try again.');
+        showToast('Screenshot upload failed — please re-upload before submitting.');
       }
 
       // 2. Handle AI Scan Result
@@ -443,17 +470,13 @@ export default function CandidatePortal() {
         setScreenshotVerified(true);
         setScannedDate(scanJson.date || null);
         setScannedTime(formattedTime || null);
-        setOcrData({
-          uploaded_at: new Date().toISOString(),
-          isGenuine: true,
-        });
 
         setSlotForm((prev) => ({
           ...prev,
-          company_name: scanJson.company_name || prev.company_name,
-          round_type: scanJson.round_type || prev.round_type,
-          scheduled_date: scanJson.date || prev.scheduled_date,
-          scheduled_time: formattedTime || prev.scheduled_time,
+          company_name: scanJson.company_name || '',
+          round_type: scanJson.round_type || 'Technical Coding L1',
+          scheduled_date: scanJson.date || todayStr || getTodayDateStr(),
+          scheduled_time: formattedTime || DEFAULT_SLOT_TIME,
         }));
 
         if (
@@ -470,8 +493,14 @@ export default function CandidatePortal() {
         setScreenshotVerified(false);
         setScannedDate(null);
         setScannedTime(null);
-        setOcrData(null);
-        showToast("Screenshot attached — please fill or confirm details below.");
+        setSlotForm((prev) => ({
+          ...prev,
+          company_name: '',
+          round_type: 'Technical Coding L1',
+          scheduled_date: todayStr || getTodayDateStr(),
+          scheduled_time: DEFAULT_SLOT_TIME,
+        }));
+        showToast('Screenshot attached — please fill or confirm details below.');
       }
     } catch (err) {
       console.error('Scan error:', err);
@@ -552,7 +581,12 @@ export default function CandidatePortal() {
       return;
     }
 
-    // 3. Serialize metadata & compute 24h expiry
+    if (isScanningInvite || !screenshotPath) {
+      showToast('Please wait for screenshot upload to finish before submitting.');
+      return;
+    }
+
+    // 3. Serialize metadata
     const serializedJd = serializeSlotProof(slotForm.jd_text, ocrData);
 
     const newSlotPayload = {
@@ -566,9 +600,6 @@ export default function CandidatePortal() {
       round_fee: '0',
       screenshot_path: screenshotPath,
       screenshot_verified: screenshotVerified,
-      screenshot_expires_at: screenshotPath
-        ? computeScreenshotExpiresAt(slotForm.scheduled_date, slotForm.scheduled_time)
-        : null,
     };
 
     try {
@@ -1032,11 +1063,16 @@ export default function CandidatePortal() {
                             <strong className="text-white">{slot.scheduled_time}</strong>
                           </div>
 
-                          {/* Verification Status */}
+                          {/* Verification Status (Single source of truth: screenshot_verified + screenshot_path) */}
                           <div className="mt-2 flex items-center gap-1.5 flex-wrap">
-                            {proof.hasScreenshot ? (
+                            {slot.screenshot_verified ? (
                               <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full font-bold border border-emerald-500/30 flex items-center gap-1">
-                                <span>👁️ Verified Screenshot</span>
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>Verified</span>
+                              </span>
+                            ) : slot.screenshot_path ? (
+                              <span className="text-[10px] text-amber-400/90 bg-amber-500/10 px-2 py-0.5 rounded-full font-bold border border-amber-500/30 flex items-center gap-1">
+                                <span>Unverified (Pending Admin Check)</span>
                               </span>
                             ) : (
                               <span className="text-[10px] text-amber-400/90 bg-amber-500/10 px-2 py-0.5 rounded-full font-bold border border-amber-500/30 flex items-center gap-1">
@@ -1240,6 +1276,7 @@ export default function CandidatePortal() {
                     className="hidden"
                     onChange={(e) => {
                       const selected = e.target.files?.[0];
+                      e.target.value = '';
                       if (selected) handleDropInvite(selected);
                     }}
                   />
@@ -1546,7 +1583,7 @@ export default function CandidatePortal() {
 
               <button
                 type="submit"
-                disabled={isSubmittingSlot || !slotForm.company_name.trim()}
+                disabled={isSubmittingSlot || isScanningInvite || !screenshotPath || !slotForm.company_name.trim()}
                 className="w-full bg-white hover:bg-zinc-200 text-black font-extrabold text-xs py-3 px-4 rounded-xl transition-all flex items-center justify-center gap-2 shadow-md disabled:opacity-50 active:scale-[0.98]"
               >
                 {isSubmittingSlot ? (

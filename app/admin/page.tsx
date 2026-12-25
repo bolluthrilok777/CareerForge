@@ -67,6 +67,7 @@ export default function MobileAdminCommandCenter() {
 
   // Tab: 'slots' | 'clients' | 'leads'
   const [activeTab, setActiveTab] = useState<'slots' | 'clients' | 'leads'>('slots');
+  const [interviewStatusTab, setInterviewStatusTab] = useState<'pending' | 'approved' | 'declined' | 'all'>('pending');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [interviewSearch, setInterviewSearch] = useState('');
   const [candidateSearch, setCandidateSearch] = useState('');
@@ -164,26 +165,11 @@ export default function MobileAdminCommandCenter() {
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [isLoadingLightbox, setIsLoadingLightbox] = useState(false);
 
-  const handleOpenScreenshotLightbox = async (slot: DatabaseInterviewSlot) => {
+  const handleOpenScreenshotLightbox = (slot: DatabaseInterviewSlot) => {
     if (!slot.screenshot_path) return;
     setLightboxSlot(slot);
-    setLightboxUrl(null);
     setIsLoadingLightbox(true);
-    try {
-      const res = await fetch(`/api/screenshot-url?path=${encodeURIComponent(slot.screenshot_path)}`);
-      const json = await res.json();
-      if (json.success && json.url) {
-        setLightboxUrl(json.url);
-      } else {
-        showToast('Could not load screenshot.');
-        setLightboxSlot(null);
-      }
-    } catch {
-      showToast('Failed to load screenshot.');
-      setLightboxSlot(null);
-    } finally {
-      setIsLoadingLightbox(false);
-    }
+    setLightboxUrl(`/api/screenshot-url?path=${encodeURIComponent(slot.screenshot_path)}`);
   };
 
   const handleToggleVerified = async (slotId: string, nextVerified: boolean) => {
@@ -210,7 +196,7 @@ export default function MobileAdminCommandCenter() {
     }
   };
 
-  // Restore auth & trigger fire-and-forget screenshot cleanup
+  // Restore auth
   useEffect(() => {
     try {
       if (sessionStorage.getItem('cf_admin_auth') === 'true') {
@@ -219,7 +205,6 @@ export default function MobileAdminCommandCenter() {
     } catch {
       // ignore
     }
-    void fetch('/api/cleanup-screenshots', { method: 'POST' }).catch(() => {});
   }, []);
 
   const showToast = (msg: string) => {
@@ -1181,10 +1166,22 @@ export default function MobileAdminCommandCenter() {
   const emergencySlotsCount = slots.filter(isEmergencySlot).length;
   const candidateSlotsCount = slots.length - emergencySlotsCount;
 
-  // Filter slots by Admin selection and company search, sorted most recent to oldest
+  const isPendingStatus = (s: DatabaseInterviewSlot) =>
+    s.status === 'requested' || s.status === 'rescheduled' || !s.status;
+  const isDeclinedStatus = (s: DatabaseInterviewSlot) =>
+    s.status === 'declined' || s.status === 'cancelled';
+
+  const pendingInterviewsCount = slots.filter(isPendingStatus).length;
+  const approvedInterviewsCount = slots.filter((s) => s.status === 'approved').length;
+  const declinedInterviewsCount = slots.filter(isDeclinedStatus).length;
+
+  // Filter slots by Status Tab, Admin type selection, and company search, sorted most recent to oldest
   const normalizedInterviewSearch = interviewSearch.trim().toLowerCase();
   const filteredSlots = [...slots]
     .filter((slot) => {
+      if (interviewStatusTab === 'pending' && !isPendingStatus(slot)) return false;
+      if (interviewStatusTab === 'approved' && slot.status !== 'approved') return false;
+      if (interviewStatusTab === 'declined' && !isDeclinedStatus(slot)) return false;
       if (slotFilter === 'emergency' && !isEmergencySlot(slot)) return false;
       if (slotFilter === 'candidates' && isEmergencySlot(slot)) return false;
       if (normalizedInterviewSearch && !(slot.company_name || '').toLowerCase().includes(normalizedInterviewSearch)) {
@@ -1551,203 +1548,195 @@ export default function MobileAdminCommandCenter() {
                 )}
               </div>
 
-              {Object.keys(slotsGroupedByDate).length === 0 ? (
-                <div className="text-center py-6 text-xs text-zinc-400">
+              {/* Status Filter Tabs: Pending (default), Approved, Declined, All */}
+              <div className="grid grid-cols-4 gap-1.5 bg-black border border-zinc-800 p-1 rounded-xl">
+                {(
+                  [
+                    { key: 'pending', label: 'Pending', count: pendingInterviewsCount },
+                    { key: 'approved', label: 'Approved', count: approvedInterviewsCount },
+                    { key: 'declined', label: 'Declined', count: declinedInterviewsCount },
+                    { key: 'all', label: 'All', count: slots.length },
+                  ] as const
+                ).map(({ key, label, count }) => {
+                  const active = interviewStatusTab === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setInterviewStatusTab(key)}
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-extrabold transition-colors flex items-center justify-center gap-1 cursor-pointer ${
+                        active
+                          ? 'bg-white text-black shadow-sm'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span
+                        className={`font-mono text-[10px] px-1 rounded ${
+                          active ? 'bg-zinc-200 text-black' : 'bg-zinc-800 text-zinc-400'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {filteredSlots.length === 0 ? (
+                <div className="text-center py-8 text-xs text-zinc-400">
                   {normalizedInterviewSearch
-                    ? `No interviews match "${interviewSearch.trim()}".`
-                    : slotFilter === 'emergency'
-                    ? 'No emergency slots match the current filter.'
-                    : slotFilter === 'candidates'
-                    ? 'No candidate slots match the current filter.'
-                    : 'No interview slots scheduled yet.'}
+                    ? `No ${interviewStatusTab === 'all' ? '' : interviewStatusTab + ' '}interviews match "${interviewSearch.trim()}".`
+                    : `No ${interviewStatusTab === 'all' ? '' : interviewStatusTab + ' '}interviews found.`}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                  {Object.entries(slotsGroupedByDate).map(([dateStr, dateSlots]) => {
-                    const hasConflict = conflictingDates.has(dateStr);
+                  {filteredSlots.map((slot) => {
+                    const client = clients.find((c) => c.id === slot.client_id) || slot.client;
+                    const candName = slot.candidate_name || client?.full_name || 'Candidate';
+                    const isEmergency = isEmergencySlot(slot);
+                    const feeDisplay =
+                      slot.round_fee && slot.round_fee !== '0' && slot.round_fee !== 'Included' && slot.round_fee !== 0
+                        ? (typeof slot.round_fee === 'string' && slot.round_fee.startsWith('₹')
+                            ? slot.round_fee
+                            : `₹${slot.round_fee}`)
+                        : '₹3,000';
+                    const isDeclined = isDeclinedStatus(slot);
+                    const isApproved = slot.status === 'approved';
+                    const isVerified = Boolean(slot.screenshot_verified);
+                    const hasConflict = conflictingDates.has(slot.scheduled_date);
+
                     return (
-                      <div key={dateStr} className="border border-zinc-800 rounded-xl p-3 bg-black/60">
-                        <div className="flex items-center justify-between pb-2 mb-2 border-b border-zinc-800">
-                          <div className="flex items-center gap-1.5 font-mono text-xs font-bold text-white">
-                            <Calendar className="w-3.5 h-3.5 text-zinc-400" />
-                            <span>{dateStr}</span>
+                      <div
+                        key={slot.id}
+                        className="border border-zinc-800 rounded-2xl p-3.5 bg-black/60 flex flex-col justify-between gap-3"
+                      >
+                        {/* Layer 1: Top Row (Company + Candidate + Status Pill) */}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <strong className="text-sm font-extrabold text-white truncate">
+                                {slot.company_name}
+                              </strong>
+                              <span className="text-xs text-zinc-400 truncate">
+                                • {candName}
+                              </span>
+                            </div>
+                            {isEmergency && (
+                              <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/30">
+                                <Zap className="w-2.5 h-2.5 fill-amber-300" />
+                                Instant • {feeDisplay}
+                              </span>
+                            )}
                           </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={`text-[10px] uppercase font-extrabold px-2 py-0.5 rounded-full border ${
+                                isApproved
+                                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                                  : isDeclined
+                                  ? 'bg-red-500/10 text-red-400 border-red-500/30'
+                                  : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                              }`}
+                            >
+                              {isApproved ? 'Approved' : isDeclined ? 'Declined' : 'Pending'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditSlotModal(slot)}
+                              title="Edit Interview Slot Details"
+                              className="p-1.5 rounded-lg bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800 transition-colors cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Layer 2: Middle Row (Date, Time IST, Round Type) */}
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-300 bg-zinc-950/80 border border-zinc-800/80 rounded-xl px-3 py-2">
+                          <span className="inline-flex items-center gap-1 font-mono font-bold text-white">
+                            <Calendar className="w-3.5 h-3.5 text-zinc-400" />
+                            {slot.scheduled_date}
+                          </span>
+                          <span className="text-zinc-600">•</span>
+                          <span className="inline-flex items-center gap-1 font-mono font-bold text-emerald-300">
+                            <Clock className="w-3.5 h-3.5 text-emerald-400" />
+                            {slot.scheduled_time}
+                          </span>
+                          <span className="text-zinc-600">•</span>
+                          <span className="text-zinc-300 font-medium truncate">
+                            {slot.round_type}
+                          </span>
                           {hasConflict && (
-                            <span className="text-[10px] text-amber-400 bg-amber-500/20 px-1.5 py-0.5 rounded font-bold flex items-center gap-1">
+                            <span className="ml-auto text-[10px] text-amber-400 bg-amber-500/15 px-1.5 py-0.5 rounded font-bold inline-flex items-center gap-1">
                               <AlertTriangle className="w-2.5 h-2.5" /> Clash
                             </span>
                           )}
                         </div>
 
-                        <div className="divide-y divide-zinc-800">
-                          {dateSlots.map((slot) => {
-                            const client = clients.find((c) => c.id === slot.client_id) || slot.client;
-                            const candName = slot.candidate_name || client?.full_name || 'Candidate';
-                            const isEmergency = isEmergencySlot(slot);
-                            const feeDisplay =
-                              slot.round_fee && slot.round_fee !== '0' && slot.round_fee !== 'Included' && slot.round_fee !== 0
-                                ? (typeof slot.round_fee === 'string' && slot.round_fee.startsWith('₹')
-                                    ? slot.round_fee
-                                    : `₹${slot.round_fee}`)
-                                : '₹3,000';
+                        {/* Layer 3: Bottom Action Bar */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-800/70">
+                          {/* Left: Verified Toggle + View Screenshot */}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleVerified(slot.id, !isVerified)}
+                              title={isVerified ? 'Click to mark Unverified' : 'Click to mark Verified'}
+                              className={`inline-flex items-center gap-1 text-[10px] px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
+                                isVerified
+                                  ? 'font-extrabold text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/30'
+                                  : 'font-bold text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30'
+                              }`}
+                            >
+                              {isVerified ? (
+                                <>
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  <span>Verified</span>
+                                </>
+                              ) : (
+                                <>
+                                  <AlertTriangle className="w-3 h-3" />
+                                  <span>Unverified</span>
+                                </>
+                              )}
+                            </button>
 
-                            const slotProof = parseSlotProof(slot.jd_text);
+                            {slot.screenshot_path && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenScreenshotLightbox(slot)}
+                                className="text-[10px] text-white hover:text-emerald-300 bg-zinc-900 hover:bg-zinc-800 px-2.5 py-1 rounded-lg font-bold border border-zinc-700 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                              >
+                                <Eye className="w-3 h-3" />
+                                <span>View Screenshot</span>
+                              </button>
+                            )}
+                          </div>
 
-                            return (
-                              <div key={slot.id} className="py-2.5 first:pt-0 last:pb-0">
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="space-y-1">
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                      <strong className="text-xs font-extrabold text-white">
-                                        {slot.company_name}
-                                      </strong>
-                                      <span className="text-[11px] text-zinc-400">
-                                        ({candName})
-                                      </span>
-                                    </div>
-
-                                    <div className="text-[11px] text-zinc-400">
-                                      {slot.round_type}
-                                    </div>
-                                    <div className="text-[11px] font-mono text-zinc-400">
-                                      {slot.scheduled_time}
-                                    </div>
-
-                                    {/* Client Type & Verified Screenshot Proof Status */}
-                                    <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                                      {/* Emergency fee badge ONLY for emergency bookings */}
-                                      {isEmergency && (
-                                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/30">
-                                          <Zap className="w-2.5 h-2.5 fill-amber-300" />
-                                          Instant Emergency • Fee: {feeDisplay}
-                                        </span>
-                                      )}
-
-                                      {/* 1-Click Verification Toggle Badge & Screenshot Inspection */}
-                                      {(() => {
-                                        const isVerified = Boolean(
-                                          slot.screenshot_verified ?? slotProof.hasScreenshot
-                                        );
-                                        return (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleToggleVerified(slot.id, !isVerified)}
-                                            title={
-                                              isVerified
-                                                ? 'Click to mark Unverified'
-                                                : 'Click to mark Verified'
-                                            }
-                                            className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
-                                              isVerified
-                                                ? 'font-extrabold text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/30'
-                                                : 'font-bold text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30'
-                                            }`}
-                                          >
-                                            {isVerified ? (
-                                              <>
-                                                <CheckCircle2 className="w-3 h-3" />
-                                                <span>Verified</span>
-                                              </>
-                                            ) : (
-                                              <>
-                                                <AlertTriangle className="w-3 h-3" />
-                                                <span>Unverified</span>
-                                              </>
-                                            )}
-                                          </button>
-                                        );
-                                      })()}
-
-                                      {slot.screenshot_path ? (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleOpenScreenshotLightbox(slot)}
-                                          className="text-[10px] text-white hover:text-emerald-300 bg-zinc-900 hover:bg-zinc-800 px-2 py-0.5 rounded-md font-bold border border-zinc-700 flex items-center gap-1 transition-colors cursor-pointer"
-                                          title="Inspect uploaded screenshot"
-                                        >
-                                          <Eye className="w-3 h-3" />
-                                          <span>View Screenshot</span>
-                                        </button>
-                                      ) : slot.screenshot_expires_at && new Date(slot.screenshot_expires_at).getTime() < Date.now() ? (
-                                        <span className="text-[10px] text-zinc-500 bg-zinc-900/70 px-2 py-0.5 rounded-md border border-zinc-800 font-medium">
-                                          Screenshot auto-deleted (24h passed)
-                                        </span>
-                                      ) : slotProof.hasScreenshot && slotProof.screenshotPreviewUrl && !slotProof.isExpired ? (
-                                        <button
-                                          type="button"
-                                          onClick={() => setViewingProofSlot({ slot, proof: slotProof })}
-                                          className="text-[10px] text-white hover:text-emerald-300 bg-zinc-900 hover:bg-zinc-800 px-2 py-0.5 rounded-md font-bold border border-zinc-700 flex items-center gap-1 transition-colors cursor-pointer"
-                                        >
-                                          <Eye className="w-3 h-3" />
-                                          <span>View Screenshot</span>
-                                        </button>
-                                      ) : slotProof.hasScreenshot && slotProof.isExpired ? (
-                                        <span className="text-[10px] text-zinc-500 bg-zinc-900/70 px-2 py-0.5 rounded-md border border-zinc-800 font-medium">
-                                          Screenshot auto-deleted (24h passed)
-                                        </span>
-                                      ) : null}
-                                    </div>
-                                  </div>
-
-                                  <div className="text-right shrink-0">
-                                    <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleOpenEditSlotModal(slot)}
-                                        title="Edit Interview Slot Details"
-                                        className="px-2.5 py-1 rounded-md bg-zinc-900 text-zinc-300 hover:text-white border border-zinc-800 text-[10px] font-bold flex items-center gap-1 transition-colors hover:border-zinc-700 cursor-pointer"
-                                      >
-                                        <Edit3 className="w-3 h-3 text-zinc-400" />
-                                        <span>Edit</span>
-                                      </button>
-
-                                      {/* 3-State Status Toggle: Approve -> Approved -> Declined -> Approve */}
-                                      {(() => {
-                                        const isDeclined = slot.status === 'declined' || slot.status === 'cancelled';
-                                        return (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleToggleSlotStatus(slot.id)}
-                                            title={
-                                              slot.status === 'approved'
-                                                ? 'Currently Approved. Click to change to Declined.'
-                                                : isDeclined
-                                                ? 'Currently Declined. Click to change to Approve.'
-                                                : 'Click to Approve.'
-                                            }
-                                            className={`px-2.5 py-1 rounded-md text-[10px] font-extrabold flex items-center gap-1 transition-all cursor-pointer border ${
-                                              slot.status === 'approved'
-                                                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25'
-                                                : isDeclined
-                                                ? 'bg-red-500/15 text-red-400 border-red-500/30 hover:bg-red-500/25'
-                                                : 'bg-emerald-500 text-black border-transparent hover:bg-emerald-400 shadow-xs'
-                                            }`}
-                                          >
-                                            {slot.status === 'approved' ? (
-                                              <>
-                                                <Check className="w-3 h-3 stroke-[3]" />
-                                                <span>Approved</span>
-                                              </>
-                                            ) : isDeclined ? (
-                                              <>
-                                                <X className="w-3 h-3 stroke-[2.5]" />
-                                                <span>Declined</span>
-                                              </>
-                                            ) : (
-                                              <>
-                                                <Check className="w-3 h-3 stroke-[3]" />
-                                                <span>Approve</span>
-                                              </>
-                                            )}
-                                          </button>
-                                        );
-                                      })()}
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })}
+                          {/* Right: Clean Approve & Decline Actions */}
+                          <div className="flex items-center gap-1.5">
+                            {!isApproved && (
+                              <button
+                                type="button"
+                                onClick={() => handleSetSlotStatus(slot.id, 'approved')}
+                                className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-emerald-500 hover:bg-emerald-400 text-black inline-flex items-center gap-1 transition-colors cursor-pointer"
+                              >
+                                <Check className="w-3 h-3 stroke-[3]" />
+                                <span>Approve</span>
+                              </button>
+                            )}
+                            {!isDeclined && (
+                              <button
+                                type="button"
+                                onClick={() => handleSetSlotStatus(slot.id, 'declined')}
+                                className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                              >
+                                <X className="w-3 h-3 stroke-[2.5]" />
+                                <span>Decline</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     );
@@ -3341,20 +3330,24 @@ export default function MobileAdminCommandCenter() {
               </button>
             </div>
 
-            <div className="flex-1 overflow-auto flex items-center justify-center bg-black rounded-2xl border border-zinc-800 p-2 min-h-[240px]">
-              {isLoadingLightbox ? (
+            <div className="flex-1 overflow-auto flex items-center justify-center bg-black rounded-2xl border border-zinc-800 p-2 min-h-[240px] relative">
+              {isLoadingLightbox && (
                 <div className="flex items-center gap-2 text-xs text-zinc-400 py-12">
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Loading screenshot from secure storage...</span>
+                  <span>Loading screenshot from private storage...</span>
                 </div>
-              ) : lightboxUrl ? (
+              )}
+              {lightboxUrl && (
                 <img
                   src={lightboxUrl}
                   alt="Interview screenshot proof"
-                  className="max-w-full max-h-[65vh] object-contain rounded-xl"
+                  onLoad={() => setIsLoadingLightbox(false)}
+                  onError={() => {
+                    setIsLoadingLightbox(false);
+                    showToast('Could not load screenshot.');
+                  }}
+                  className={`max-w-full max-h-[65vh] object-contain rounded-xl ${isLoadingLightbox ? 'hidden' : 'block'}`}
                 />
-              ) : (
-                <span className="text-xs text-zinc-500">Screenshot unavailable.</span>
               )}
             </div>
 

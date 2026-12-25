@@ -37,7 +37,6 @@ import {
   useLiveUpcomingDates,
   useLiveNow,
   isSlotPassed,
-  computeScreenshotExpiresAt,
   format24hToSlotTime,
 } from '@/lib/dates';
 import { compressScreenshotFile } from '@/lib/imageCompress';
@@ -181,32 +180,49 @@ export default function InstantEmergencyBookingPage() {
     });
   };
 
-  // Smart AI Screenshot Scanner (Compress <500ms -> Upload + Gemini Scan in PARALLEL, hard cap 10s)
+  // Smart AI Screenshot Scanner (Resets all fields -> Compress -> Drive Upload + Gemini Scan in PARALLEL)
   const handleDropInvite = async (file: File) => {
     if (!file || !file.type.startsWith('image/')) {
       setErrorMessage('Please select a valid image file (PNG, JPG, or WEBP).');
       return;
     }
+
+    // 1. Immediately reset ALL booking fields & scan state before starting
+    if (invitePreviewUrl) URL.revokeObjectURL(invitePreviewUrl);
     setInviteFile(file);
     const localUrl = URL.createObjectURL(file);
     setInvitePreviewUrl(localUrl);
     setIsScanningInvite(true);
+    setErrorMessage(null);
     setInviteVerified(false);
     setScreenshotVerified(false);
     setScreenshotPath(null);
     setScreenshotStepUnlocked(false);
-    setScanStatusText('Uploading & scanning screenshot... ⚡');
+    setScannedDate(null);
+    setScannedTime(null);
+    setOcrData(null);
+    setCompanyName('');
+    setRoundType('Technical Coding L1');
+    setIsCustomRound(false);
+    setCustomRoundText('');
+    setSelectedDate('');
+    setSelectedTime(DEFAULT_SLOT_TIME);
+    setScanStatusText('Uploading to Drive & scanning screenshot... ⚡');
 
     try {
       const compressedFile = await compressScreenshotFile(file, 1024, 0.7);
+      const cleanDate = getTodayDateStr();
+      const safeName = (fullName || 'Instant').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+      const driveFilename = `${cleanDate}_Instant_${safeName}.jpg`;
 
       const uploadForm = new FormData();
       uploadForm.append('file', compressedFile, compressedFile.name);
+      uploadForm.append('filename', driveFilename);
       const scanForm = new FormData();
       scanForm.append('file', compressedFile, compressedFile.name);
 
       const uploadController = new AbortController();
-      const uploadTimeout = setTimeout(() => uploadController.abort(), 10000);
+      const uploadTimeout = setTimeout(() => uploadController.abort(), 15000);
       const scanController = new AbortController();
       const scanTimeout = setTimeout(() => scanController.abort(), 10000);
 
@@ -236,7 +252,7 @@ export default function InstantEmergencyBookingPage() {
             ? uploadSettled.reason
             : uploadSettled.value?.error || 'Upload failed';
         console.error('❌ Screenshot upload error:', uploadErr);
-        setErrorMessage('Warning: Screenshot storage upload failed, please try re-attaching.');
+        setErrorMessage('Screenshot upload failed — please re-attach before submitting.');
       }
 
       // 2. Handle AI Scan Result
@@ -248,14 +264,10 @@ export default function InstantEmergencyBookingPage() {
         setScreenshotVerified(true);
         setScannedDate(scanJson.date || null);
         setScannedTime(formattedTime || null);
-        setOcrData({
-          uploaded_at: new Date().toISOString(),
-          isGenuine: true,
-        });
 
-        if (scanJson.company_name) setCompanyName(scanJson.company_name);
-        if (scanJson.date) setSelectedDate(scanJson.date);
-        if (formattedTime) setSelectedTime(formattedTime);
+        setCompanyName(scanJson.company_name || '');
+        setSelectedDate(scanJson.date || todayStr || getTodayDateStr());
+        setSelectedTime(formattedTime || DEFAULT_SLOT_TIME);
 
         if (scanJson.round_type) {
           if (
@@ -275,7 +287,8 @@ export default function InstantEmergencyBookingPage() {
         setScreenshotVerified(false);
         setScannedDate(null);
         setScannedTime(null);
-        setOcrData(null);
+        setSelectedDate(todayStr || getTodayDateStr());
+        setSelectedTime(DEFAULT_SLOT_TIME);
       }
     } catch (err) {
       console.error('Scan error:', err);
@@ -283,7 +296,8 @@ export default function InstantEmergencyBookingPage() {
       setScreenshotVerified(false);
       setScannedDate(null);
       setScannedTime(null);
-      setOcrData(null);
+      setSelectedDate(todayStr || getTodayDateStr());
+      setSelectedTime(DEFAULT_SLOT_TIME);
     } finally {
       setIsScanningInvite(false);
       setScanStatusText(null);
@@ -340,6 +354,11 @@ export default function InstantEmergencyBookingPage() {
         collisionCheck.message ||
           'This time slot has just been reserved by another candidate. Please choose an open slot.'
       );
+      return;
+    }
+
+    if (isScanningInvite || !screenshotPath) {
+      setErrorMessage('Please wait for screenshot upload to finish before submitting.');
       return;
     }
 
@@ -408,9 +427,6 @@ export default function InstantEmergencyBookingPage() {
         round_fee: '₹3,000',
         screenshot_path: screenshotPath,
         screenshot_verified: screenshotVerified,
-        screenshot_expires_at: screenshotPath
-          ? computeScreenshotExpiresAt(selectedDate, selectedTime)
-          : null,
       };
 
       const { data: insertedSlots, error: slotError } = await supabase
@@ -600,6 +616,7 @@ export default function InstantEmergencyBookingPage() {
                   className="hidden"
                   onChange={(e) => {
                     const selected = e.target.files?.[0];
+                    e.target.value = '';
                     if (selected) handleDropInvite(selected);
                   }}
                 />
@@ -976,7 +993,7 @@ export default function InstantEmergencyBookingPage() {
             {/* Submit Button */}
             <button
               type="submit"
-              disabled={isSubmitting || !fullName.trim() || !companyName.trim()}
+              disabled={isSubmitting || isScanningInvite || !screenshotPath || !fullName.trim() || !companyName.trim()}
               className="w-full bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs py-3.5 px-4 rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 disabled:opacity-50 active:scale-[0.98] cursor-pointer"
             >
               {isSubmitting ? (
