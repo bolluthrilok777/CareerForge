@@ -8,8 +8,11 @@ import { Lock } from 'lucide-react';
 export default function Footer() {
   const pathname = usePathname();
 
-  // On Admin Command Center and Candidate Portal, do not render the marketing footer.
-  if (pathname && (pathname.startsWith('/admin') || pathname.startsWith('/candidate') || pathname.startsWith('/instant'))) {
+  // On public landing (uses its own minimal footer), Admin, Candidate, and Instant pages, hide default footer.
+  if (
+    pathname === '/' ||
+    (pathname && (pathname.startsWith('/admin') || pathname.startsWith('/candidate') || pathname.startsWith('/instant')))
+  ) {
     return null;
   }
 

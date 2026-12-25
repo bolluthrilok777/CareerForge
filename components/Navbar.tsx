@@ -8,8 +8,11 @@ import { ShieldCheck, CalendarCheck } from 'lucide-react';
 export default function Navbar() {
   const pathname = usePathname();
 
-  // On Admin Command Center and Candidate Portal, do not render the public marketing navbar.
-  if (pathname && (pathname.startsWith('/admin') || pathname.startsWith('/candidate') || pathname.startsWith('/instant'))) {
+  // On public landing (uses its own floating glass header), Admin, Candidate, and Instant pages, hide default navbar.
+  if (
+    pathname === '/' ||
+    (pathname && (pathname.startsWith('/admin') || pathname.startsWith('/candidate') || pathname.startsWith('/instant')))
+  ) {
     return null;
   }
 
