@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
 
     const { data: slotsData, error: slotsErr } = await supabaseAdmin
       .from('interview_slots')
-      .select('*, client:clients(*)')
+      .select('*, client:clients(id, full_name, tech_stack)')
       .order('created_at', { ascending: false });
 
     if (slotsErr) {

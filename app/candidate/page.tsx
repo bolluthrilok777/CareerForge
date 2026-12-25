@@ -812,14 +812,74 @@ export default function CandidatePortal() {
         getSlotTimestampMs(a.scheduled_date, a.scheduled_time, a.created_at)
       );
     });
-  // STRICT APPROVED-ONLY FILTER for All Bookings
-  const approvedBookings = [...allSlots]
-    .filter((s) => s.status === 'approved')
-    .sort(
-      (a, b) =>
-        getSlotTimestampMs(b.scheduled_date, b.scheduled_time, b.created_at) -
-        getSlotTimestampMs(a.scheduled_date, a.scheduled_time, a.created_at)
+  const { upcomingDates, todayStr } = useLiveUpcomingDates();
+  const effectiveTodayStr = todayStr;
+  const tomorrowStr = (() => {
+    if (!effectiveTodayStr) return '';
+    const d = new Date(`${effectiveTodayStr}T12:00:00`);
+    d.setDate(d.getDate() + 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })();
+
+  // STRICT APPROVED-ONLY & UPCOMING-ONLY FILTER (>= today in local/IST time) for All Bookings
+  const approvedBookings = effectiveTodayStr
+    ? [...allSlots]
+        .filter(
+          (s) =>
+            s.status === 'approved' &&
+            Boolean(s.scheduled_date) &&
+            s.scheduled_date >= effectiveTodayStr
+        )
+        .sort((a, b) => {
+          const dateCmp = a.scheduled_date.localeCompare(b.scheduled_date);
+          if (dateCmp !== 0) return dateCmp;
+          return parseTimeToMinutes(a.scheduled_time) - parseTimeToMinutes(b.scheduled_time);
+        })
+    : [];
+
+  const formatShortDate = (dateStr: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+    const d = new Date(`${dateStr}T12:00:00`);
+    return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  };
+
+  const formatShortTime = (timeStr: string) => timeStr.replace(/\s*IST$/i, '').trim();
+
+  const formatForwardDayHeading = (dateStr: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+    const d = new Date(`${dateStr}T12:00:00`);
+    const formatted = d.toLocaleDateString('en-US', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+    if (dateStr === effectiveTodayStr) return `Today · ${formatted}`;
+    if (dateStr === tomorrowStr) return `Tomorrow · ${formatted}`;
+    return formatted;
+  };
+
+  const buildForwardDayGroups = () => {
+    const grouped: Record<string, DatabaseInterviewSlot[]> = {};
+    approvedBookings.forEach((slot) => {
+      const key = slot.scheduled_date;
+      if (!grouped[key]) grouped[key] = [];
+      grouped[key].push(slot);
+    });
+
+    // Always include Today first, then all upcoming dates with approved slots in ascending order
+    const allDates = Array.from(new Set([effectiveTodayStr, ...Object.keys(grouped)])).sort((a, b) =>
+      a.localeCompare(b)
     );
+
+    return allDates.map((dateStr) => ({
+      dateStr,
+      heading: formatForwardDayHeading(dateStr),
+      slots: (grouped[dateStr] || []).sort(
+        (a, b) => parseTimeToMinutes(a.scheduled_time) - parseTimeToMinutes(b.scheduled_time)
+      ),
+    }));
+  };
 
   const getInitials = (name?: string | null) => {
     const parts = (name || 'C').trim().split(/\s+/);
@@ -866,7 +926,6 @@ export default function CandidatePortal() {
         };
       });
   };
-  const { upcomingDates, todayStr } = useLiveUpcomingDates();
   const confirmedSlotsOnDate = approvedBookings.filter(
     (s) => s.scheduled_date === slotForm.scheduled_date
   );
@@ -1583,169 +1642,119 @@ export default function CandidatePortal() {
                 </button>
               </div>
             ) : (
-              <div className="space-y-3.5">
-                {groupSlotsByDateDesc(mySlots).map(({ dateStr, approved, unapproved, orderedSlots }) => {
-                  const pendingCount = unapproved.filter((s) => s.status !== 'declined' && s.status !== 'cancelled').length;
-                  const declinedCount = unapproved.length - pendingCount;
-                  return (
-                    <div key={dateStr} className="bg-[#111113] border border-zinc-800 rounded-2xl overflow-hidden">
-                      {/* Day Header */}
-                      <div className="px-4 py-3 bg-zinc-950/80 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <Calendar className="w-3.5 h-3.5 text-zinc-400" />
-                          <h3 className="font-display text-xs sm:text-sm font-bold text-white tracking-tight tabular-nums">
-                            {formatDayHeading(dateStr)}
-                          </h3>
-                        </div>
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {approved.length > 0 && (
-                            <span className="tabular-nums text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                              {approved.length} Approved
-                            </span>
-                          )}
-                          {pendingCount > 0 && (
-                            <span className="tabular-nums text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30">
-                              {pendingCount} Pending
-                            </span>
-                          )}
-                          {declinedCount > 0 && (
-                            <span className="tabular-nums text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/30">
-                              {declinedCount} Declined
-                            </span>
-                          )}
-                        </div>
-                      </div>
+              (() => {
+                const pendingSlots = mySlots.filter(
+                  (s) => s.status !== 'approved' && s.status !== 'declined' && s.status !== 'cancelled'
+                );
+                const approvedSlots = mySlots.filter((s) => s.status === 'approved');
+                const declinedSlots = mySlots.filter(
+                  (s) => s.status === 'declined' || s.status === 'cancelled'
+                );
 
-                      {/* Interview Cards */}
-                      <div className="divide-y divide-zinc-800/70">
-                        {orderedSlots.map((slot) => {
-                          const isApproved = slot.status === 'approved';
-                          const isDeclined = slot.status === 'declined' || slot.status === 'cancelled';
+                return (
+                  <div className="space-y-5">
+                    {/* Pending Slots (Primary Focus — Show First) */}
+                    {pendingSlots.length > 0 && (
+                      <div className="space-y-2.5">
+                        {pendingSlots.map((slot) => {
                           const isConfirmingDelete = confirmDeleteSlotId === slot.id;
-                          const accentBorder = isApproved
-                            ? 'border-l-2 border-l-emerald-400'
-                            : isDeclined
-                            ? 'border-l-2 border-l-rose-400'
-                            : 'border-l-2 border-l-amber-400';
-
                           return (
-                            <div key={slot.id} className={`p-3.5 sm:p-4 space-y-2.5 ${accentBorder}`}>
-                              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                                <div className="flex items-center gap-2 flex-wrap min-w-0">
-                                  <span className="tabular-nums text-xs font-mono font-bold text-white bg-black border border-zinc-800 px-2 py-0.5 rounded-lg shrink-0">
-                                    {slot.scheduled_time}
-                                  </span>
-                                  <strong className="font-display text-sm font-extrabold text-white tracking-tight truncate">
-                                    {slot.company_name}
-                                  </strong>
-                                  <span className="text-[11px] font-medium text-zinc-400 bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded-md">
-                                    {slot.round_type}
-                                  </span>
+                            <div
+                              key={slot.id}
+                              className="bg-[#111113] border border-zinc-800 rounded-2xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0 space-y-1">
+                                <div className="tabular-nums text-xs sm:text-sm font-bold text-white font-mono">
+                                  {formatShortDate(slot.scheduled_date)} · {formatShortTime(slot.scheduled_time)}
                                 </div>
-
-                                <span
-                                  className={`self-start sm:self-auto text-[10px] uppercase font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${
-                                    isApproved
-                                      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                                      : isDeclined
-                                      ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                                      : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                                  }`}
-                                >
-                                  {isApproved ? 'Approved' : isDeclined ? 'Declined' : 'Pending for Approval'}
-                                </span>
+                                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+                                  <span>Pending for approval</span>
+                                </div>
                               </div>
 
-                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  {slot.screenshot_verified ? (
-                                    <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full font-bold border border-emerald-500/30 inline-flex items-center gap-1">
-                                      <CheckCircle2 className="w-3 h-3" />
-                                      <span>Verified</span>
-                                    </span>
-                                  ) : slot.screenshot_path ? (
-                                    <span className="text-[10px] text-amber-400/90 bg-amber-500/10 px-2 py-0.5 rounded-full font-bold border border-amber-500/30 inline-flex items-center gap-1">
-                                      <span>Unverified (Pending Admin Check)</span>
-                                    </span>
-                                  ) : (
-                                    <span className="text-[10px] text-amber-400/90 bg-amber-500/10 px-2 py-0.5 rounded-full font-bold border border-amber-500/30 inline-flex items-center gap-1">
-                                      <span>⚠️ Unverified (No Screenshot Attached)</span>
-                                    </span>
-                                  )}
-                                </div>
-
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  {!isApproved && (
-                                    isConfirmingDelete ? (
-                                      <div className="inline-flex items-center gap-1">
-                                        <button
-                                          type="button"
-                                          disabled={deletingSlotId === slot.id}
-                                          onClick={() => handleDeletePendingSlot(slot.id)}
-                                          className="text-[10px] font-extrabold bg-red-500 hover:bg-red-400 text-white px-2 py-1 rounded-lg cursor-pointer disabled:opacity-50"
-                                        >
-                                          {deletingSlotId === slot.id ? 'Deleting...' : 'Confirm Delete?'}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => setConfirmDeleteSlotId(null)}
-                                          className="text-[10px] font-bold bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 px-2 py-1 rounded-lg cursor-pointer"
-                                        >
-                                          Cancel
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        onClick={() => setConfirmDeleteSlotId(slot.id)}
-                                        className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
-                                      >
-                                        <Trash2 className="w-3 h-3" />
-                                        <span>Delete</span>
-                                      </button>
-                                    )
-                                  )}
+                              <div className="shrink-0">
+                                {isConfirmingDelete ? (
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={deletingSlotId === slot.id}
+                                      onClick={() => handleDeletePendingSlot(slot.id)}
+                                      className="text-[11px] font-extrabold bg-red-500 hover:bg-red-400 text-white px-2.5 py-1.5 rounded-lg cursor-pointer disabled:opacity-50"
+                                    >
+                                      {deletingSlotId === slot.id ? 'Deleting...' : 'Confirm?'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteSlotId(null)}
+                                      className="text-[11px] font-semibold bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 px-2.5 py-1.5 rounded-lg cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
                                   <button
                                     type="button"
-                                    onClick={() => handleOpenEditMySlot(slot)}
-                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-300 hover:text-white bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                                    onClick={() => setConfirmDeleteSlotId(slot.id)}
+                                    className="inline-flex items-center gap-1 text-xs font-semibold text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 px-3 py-1.5 rounded-xl transition-colors cursor-pointer"
                                   >
-                                    <Edit3 className="w-3 h-3 text-zinc-400" />
-                                    <span>Reschedule</span>
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Delete</span>
                                   </button>
-                                </div>
+                                )}
                               </div>
-
-                              {isApproved && slot.meeting_link && (
-                                <div className="flex items-center gap-2 text-xs text-emerald-300 bg-emerald-500/10 p-2.5 rounded-xl border border-emerald-500/20">
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                                  <span>
-                                    Meeting link ready:{' '}
-                                    <a
-                                      href={slot.meeting_link}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="underline font-bold text-white hover:text-emerald-300"
-                                    >
-                                      Join Video Call
-                                    </a>
-                                  </span>
-                                </div>
-                              )}
                             </div>
                           );
                         })}
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    )}
+
+                    {/* Approved Slots (Quiet, Low-Key Single Line — Show Below Pending) */}
+                    {approvedSlots.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        {approvedSlots.map((slot) => (
+                          <div
+                            key={slot.id}
+                            className="flex items-center gap-2 text-xs text-zinc-400 px-2 py-1.5"
+                          >
+                            <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+                            <span className="tabular-nums font-mono text-zinc-300">
+                              {formatShortDate(slot.scheduled_date)} · {formatShortTime(slot.scheduled_time)}
+                            </span>
+                            <span className="text-zinc-600">—</span>
+                            <span className="text-emerald-400/90 font-medium">Approved</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Declined Slots (Equally quiet single muted line below) */}
+                    {declinedSlots.length > 0 && (
+                      <div className="space-y-1.5">
+                        {declinedSlots.map((slot) => (
+                          <div
+                            key={slot.id}
+                            className="flex items-center gap-2 text-xs text-zinc-500 px-2 py-1"
+                          >
+                            <span className="w-2 h-2 rounded-full bg-rose-400/70 shrink-0"></span>
+                            <span className="tabular-nums font-mono">
+                              {formatShortDate(slot.scheduled_date)} · {formatShortTime(slot.scheduled_time)}
+                            </span>
+                            <span className="text-zinc-700">—</span>
+                            <span className="text-rose-400/80 font-medium">Declined</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()
             )}
           </div>
         )}
 
         {/* ======================================================== */}
-        {/* SCREEN 3: DEDICATED ALL BOOKINGS (STRICT APPROVED-ONLY)  */}
+        {/* SCREEN 3: DEDICATED ALL BOOKINGS (FORWARD TODAY -> OLD)  */}
         {/* ======================================================== */}
         {activeView === 'all-bookings' && (
           <div className="space-y-4">
@@ -1765,99 +1774,91 @@ export default function CandidatePortal() {
                 </h1>
               </div>
               <span className="tabular-nums text-xs font-extrabold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                {approvedBookings.length} Approved
+                {approvedBookings.length} Upcoming
               </span>
             </header>
 
-            {approvedBookings.length === 0 ? (
-              <div className="bg-[#111113] border border-zinc-800 rounded-2xl p-8 text-center space-y-2">
-                <Calendar className="w-7 h-7 text-zinc-600 mx-auto" />
-                <p className="font-display text-sm font-bold text-white">
-                  No approved cohort bookings yet
-                </p>
-                <p className="text-xs text-zinc-400">
-                  Approved interviews appear here once confirmed by Admin.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-3.5">
-                {groupSlotsByDateDesc(approvedBookings).map(({ dateStr, orderedSlots }) => (
-                  <div key={dateStr} className="bg-[#111113] border border-zinc-800 rounded-2xl overflow-hidden">
-                    {/* Day Header */}
-                    <div className="px-4 py-3 bg-zinc-950/80 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <Calendar className="w-3.5 h-3.5 text-zinc-400" />
-                        <h3 className="font-display text-xs sm:text-sm font-bold text-white tracking-tight tabular-nums">
-                          {formatDayHeading(dateStr)}
-                        </h3>
-                      </div>
-                      <span className="tabular-nums text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                        {orderedSlots.length} {orderedSlots.length === 1 ? 'Slot' : 'Slots'}
-                      </span>
-                    </div>
+            <div className="space-y-4">
+              {buildForwardDayGroups().map(({ dateStr, heading, slots: daySlots }) => (
+                <div key={dateStr} className="space-y-2">
+                  {/* Date Heading */}
+                  <div className="flex items-center justify-between px-1">
+                    <h2 className="font-display text-xs sm:text-sm font-bold text-white tracking-tight tabular-nums">
+                      {heading}
+                    </h2>
+                    <span className="tabular-nums text-[11px] font-medium text-zinc-500">
+                      {daySlots.length} {daySlots.length === 1 ? 'booking' : 'bookings'}
+                    </span>
+                  </div>
 
-                    {/* Approved Slots with Self-Highlight */}
-                    <div className="divide-y divide-zinc-800/70">
-                      {orderedSlots.map((slot) => {
+                  {/* Day Container Box */}
+                  {daySlots.length === 0 ? (
+                    <div className="bg-[#111113] border border-zinc-800 rounded-2xl px-4 py-3.5 text-xs text-zinc-500">
+                      No bookings scheduled for today.
+                    </div>
+                  ) : (
+                    <div className="bg-[#111113] border border-zinc-800 rounded-2xl overflow-hidden divide-y divide-zinc-800/70">
+                      {daySlots.map((slot) => {
                         const rawName = slot.candidate_name || slot.client?.full_name || 'Candidate';
                         const isMine =
                           slot.client_id === currentClient.id ||
                           (Boolean(currentClient.full_name) &&
                             rawName.trim().toLowerCase() === currentClient.full_name.trim().toLowerCase());
                         const nameParts = rawName.trim().split(/\s+/);
-                        const maskedName =
-                          nameParts.length > 1
-                            ? `${nameParts[0]} ${nameParts[1][0]}.`
-                            : nameParts[0];
+                        const displayName = isMine
+                          ? currentClient.full_name
+                          : nameParts.length > 1
+                          ? `${nameParts[0]} ${nameParts[1][0]}.`
+                          : nameParts[0];
+                        const technology =
+                          slot.tech_stack ||
+                          slot.client?.tech_stack ||
+                          'Software Engineering';
 
                         return (
                           <div
                             key={slot.id}
-                            className={`p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 transition-colors ${
+                            className={`px-4 py-3 flex items-center justify-between gap-3 ${
                               isMine
-                                ? 'border-l-4 border-l-emerald-400 bg-emerald-500/[0.08]'
-                                : 'border-l-2 border-l-zinc-700'
+                                ? 'bg-emerald-500/[0.08] border-l-4 border-l-emerald-400'
+                                : ''
                             }`}
                           >
-                            <div className="flex items-center gap-2 flex-wrap min-w-0">
-                              <span className="tabular-nums text-xs font-mono font-bold text-white bg-black border border-zinc-800 px-2 py-0.5 rounded-lg shrink-0">
-                                {slot.scheduled_time}
-                              </span>
-                              <strong className="font-display text-sm font-extrabold text-white tracking-tight truncate">
-                                {slot.company_name}
-                              </strong>
-                              <span className="text-[11px] font-medium text-zinc-400 bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded-md">
-                                {slot.round_type}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                            {/* Item 1: Candidate Name (+ small You tag if self) */}
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
                               <span
-                                className={`text-xs ${
+                                className={`text-xs sm:text-sm truncate ${
                                   isMine
                                     ? 'font-bold text-emerald-300'
-                                    : 'font-medium text-zinc-400'
+                                    : 'font-semibold text-white'
                                 }`}
                               >
-                                {isMine ? currentClient.full_name : maskedName}
+                                {displayName}
                               </span>
                               {isMine && (
-                                <span className="text-[10px] bg-emerald-400 text-black font-extrabold px-2 py-0.5 rounded-full">
-                                  Your Slot
+                                <span className="text-[10px] bg-emerald-400 text-black font-extrabold px-1.5 py-0.5 rounded-full shrink-0">
+                                  You
                                 </span>
                               )}
-                              <span className="text-[10px] uppercase font-bold px-2.5 py-0.5 rounded-full border bg-emerald-500/10 text-emerald-400 border-emerald-500/30">
-                                Approved
-                              </span>
                             </div>
+
+                            {/* Item 2: Time (tabular-nums) */}
+                            <span className="tabular-nums font-mono text-xs font-bold text-zinc-200 shrink-0">
+                              {formatShortTime(slot.scheduled_time)}
+                            </span>
+
+                            {/* Item 3: Technology */}
+                            <span className="text-[11px] font-medium text-zinc-400 bg-zinc-900 border border-zinc-800 px-2.5 py-0.5 rounded-lg truncate max-w-[120px] sm:max-w-[180px] shrink-0">
+                              {technology}
+                            </span>
                           </div>
                         );
                       })}
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>
