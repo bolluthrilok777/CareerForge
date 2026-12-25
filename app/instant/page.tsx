@@ -646,9 +646,16 @@ export default function InstantEmergencyBookingPage() {
                     <span>{scanStatusText || 'Scanning screenshot for interview details...'}</span>
                   </div>
                 ) : screenshotVerified ? (
-                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-3 py-1.5 rounded-xl">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Auto-Scanned — details pre-filled</span>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-3 py-1.5 rounded-xl">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>Auto-Scanned — details pre-filled</span>
+                    </div>
+                    {scannedDate && todayStr && scannedDate < todayStr && (
+                      <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-xl">
+                        Note: This invite date ({scannedDate}) has passed — please pick an upcoming slot.
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="flex items-start gap-2 text-xs font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-2 rounded-xl">

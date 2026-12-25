@@ -186,6 +186,30 @@ export default function MobileAdminCommandCenter() {
     }
   };
 
+  const handleToggleVerified = async (slotId: string, nextVerified: boolean) => {
+    setSlots((prev) =>
+      prev.map((s) => (s.id === slotId ? { ...s, screenshot_verified: nextVerified } : s))
+    );
+    try {
+      const res = await fetch('/api/admin/toggle-verified', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slotId, verified: nextVerified }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to update verification status');
+      }
+      broadcastSync('SLOT_UPDATED', { slotId, screenshot_verified: nextVerified });
+      showToast(nextVerified ? 'Marked as Verified' : 'Marked as Unverified');
+    } catch (err) {
+      setSlots((prev) =>
+        prev.map((s) => (s.id === slotId ? { ...s, screenshot_verified: !nextVerified } : s))
+      );
+      showToast(err instanceof Error ? err.message : 'Could not toggle verification.');
+    }
+  };
+
   // Restore auth & trigger fire-and-forget screenshot cleanup
   useEffect(() => {
     try {
@@ -1599,18 +1623,40 @@ export default function MobileAdminCommandCenter() {
                                         </span>
                                       )}
 
-                                      {/* Verification Badge & Screenshot Inspection */}
-                                      {slot.screenshot_verified || slotProof.hasScreenshot ? (
-                                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/30">
-                                          <CheckCircle2 className="w-3 h-3" />
-                                          Verified
-                                        </span>
-                                      ) : (
-                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/30">
-                                          <AlertTriangle className="w-3 h-3" />
-                                          Unverified
-                                        </span>
-                                      )}
+                                      {/* 1-Click Verification Toggle Badge & Screenshot Inspection */}
+                                      {(() => {
+                                        const isVerified = Boolean(
+                                          slot.screenshot_verified ?? slotProof.hasScreenshot
+                                        );
+                                        return (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleToggleVerified(slot.id, !isVerified)}
+                                            title={
+                                              isVerified
+                                                ? 'Click to mark Unverified'
+                                                : 'Click to mark Verified'
+                                            }
+                                            className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
+                                              isVerified
+                                                ? 'font-extrabold text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/30'
+                                                : 'font-bold text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30'
+                                            }`}
+                                          >
+                                            {isVerified ? (
+                                              <>
+                                                <CheckCircle2 className="w-3 h-3" />
+                                                <span>Verified</span>
+                                              </>
+                                            ) : (
+                                              <>
+                                                <AlertTriangle className="w-3 h-3" />
+                                                <span>Unverified</span>
+                                              </>
+                                            )}
+                                          </button>
+                                        );
+                                      })()}
 
                                       {slot.screenshot_path ? (
                                         <button
