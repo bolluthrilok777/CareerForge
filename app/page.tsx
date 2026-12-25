@@ -14,6 +14,10 @@ import {
   AlertCircle,
   RefreshCw,
   PhoneCall,
+  FileCheck2,
+  CalendarCheck,
+  Activity,
+  Check,
 } from 'lucide-react';
 import { supabase, DatabaseLead } from '@/lib/supabase';
 import { triggerWhatsAppAlert } from '@/lib/whatsappNotify';
@@ -21,12 +25,37 @@ import { getTodayDateStr } from '@/lib/dates';
 import CinematicBridgeBg from '@/components/CinematicBridgeBg';
 import TiltGlassCard from '@/components/TiltGlassCard';
 
-const QUICK_TECH_CHIPS = [
-  'Oracle Fusion',
-  'Java / Full Stack',
-  'Cloud / DevOps',
-  'Data / AI',
-  'QA / Testing',
+const TECH_TRACKS: Array<{ id: string; label: string; subs: string[] }> = [
+  {
+    id: 'Developer',
+    label: 'Developer',
+    subs: ['Frontend', 'Backend', 'Full Stack', 'Mobile App', 'Other'],
+  },
+  {
+    id: 'ERP & CRM',
+    label: 'ERP & CRM',
+    subs: ['Oracle Fusion', 'SAP', 'Salesforce', 'Workday', 'Other'],
+  },
+  {
+    id: 'Cloud & DevOps',
+    label: 'Cloud & DevOps',
+    subs: ['AWS', 'Azure / GCP', 'DevOps / K8s', 'Linux / SRE', 'Other'],
+  },
+  {
+    id: 'Data & AI',
+    label: 'Data & AI',
+    subs: ['Data Engineering', 'Data Analytics / BI', 'AI / ML', 'SQL / DB', 'Other'],
+  },
+  {
+    id: 'QA & Testing',
+    label: 'QA & Testing',
+    subs: ['Automation QA', 'Manual / API QA', 'SDET / Performance', 'Other'],
+  },
+  {
+    id: 'Other',
+    label: 'Other',
+    subs: [],
+  },
 ];
 
 const ALL_DOMAINS = [
@@ -44,19 +73,19 @@ function getYoutubeEmbedUrl(url: string): string | null {
     const u = new URL(url);
     if (u.hostname.includes('youtu.be')) {
       const id = u.pathname.replace('/', '').trim();
-      return id ? `https://www.youtube.com/embed/${id}?autoplay=1&rel=0` : null;
+      return id ? `https://www.youtube.com/embed/${id}?autoplay=1&loop=1&playlist=${id}&rel=0` : null;
     }
     if (u.hostname.includes('youtube.com')) {
       if (u.pathname.startsWith('/embed/')) return `${url}${url.includes('?') ? '&' : '?'}autoplay=1`;
       const v = u.searchParams.get('v');
-      return v ? `https://www.youtube.com/embed/${v}?autoplay=1&rel=0` : null;
+      return v ? `https://www.youtube.com/embed/${v}?autoplay=1&loop=1&playlist=${v}&rel=0` : null;
     }
     if (u.hostname.includes('vimeo.com')) {
       const id = u.pathname.split('/').filter(Boolean)[0];
-      return id ? `https://player.vimeo.com/video/${id}?autoplay=1` : null;
+      return id ? `https://player.vimeo.com/video/${id}?autoplay=1&loop=1` : null;
     }
   } catch {
-    // Not an absolute URL (e.g., /tspark-promo.mp4)
+    // Local file path such as /tspark-promo.mp4
   }
   return null;
 }
@@ -64,26 +93,52 @@ function getYoutubeEmbedUrl(url: string): string | null {
 export default function TSparkLandingPage() {
   const [fullName, setFullName] = useState('');
   const [whatsappNumber, setWhatsappNumber] = useState('');
-  const [techStack, setTechStack] = useState('');
+
+  // 2-Step Cascading Technology Selector State
+  const [selectedTrack, setSelectedTrack] = useState<string>('');
+  const [selectedSubRole, setSelectedSubRole] = useState<string>('');
+  const [customTechText, setCustomTechText] = useState<string>('');
+  const customTechInputRef = useRef<HTMLInputElement | null>(null);
+
   const [attribution, setAttribution] = useState<{ uid?: string; src?: string }>({});
+  const [mounted, setMounted] = useState(false);
 
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isConfirmed, setIsConfirmed] = useState(false);
   const [confirmedBookingId, setConfirmedBookingId] = useState('');
+  const [confirmedTechSummary, setConfirmedTechSummary] = useState('');
 
   // Video Modal State
   const [isVideoOpen, setIsVideoOpen] = useState(false);
   const [videoLoadError, setVideoLoadError] = useState(false);
 
-  // Track phones already pinged on blur so we never spam
+  // Track phones already pinged on blur so we never duplicate
   const blurAlertedPhonesRef = useRef<Set<string>>(new Set());
 
   const promoVideoSrc = process.env.NEXT_PUBLIC_PROMO_VIDEO_URL?.trim() || '/tspark-promo.mp4';
   const embedUrl = getYoutubeEmbedUrl(promoVideoSrc);
 
-  // Capture ?uid=&src= URL attribution on mount
+  const activeTrackObj = TECH_TRACKS.find((t) => t.id === selectedTrack) || null;
+  const isCustomInputOpen = selectedTrack === 'Other' || selectedSubRole === 'Other';
+
+  // Derive final clean technology string
+  const resolvedTechStack = (() => {
+    if (!selectedTrack) return '';
+    if (selectedTrack === 'Other') {
+      return customTechText.trim() ? `Other · ${customTechText.trim()}` : '';
+    }
+    if (selectedSubRole === 'Other') {
+      return customTechText.trim() ? `${selectedTrack} · ${customTechText.trim()}` : '';
+    }
+    if (selectedSubRole) {
+      return `${selectedTrack} · ${selectedSubRole}`;
+    }
+    return '';
+  })();
+
   useEffect(() => {
+    setMounted(true);
     try {
       const params = new URLSearchParams(window.location.search);
       const uid = params.get('uid')?.trim() || undefined;
@@ -95,6 +150,14 @@ export default function TSparkLandingPage() {
       // ignore
     }
   }, []);
+
+  // Auto-focus custom tech input when Other is chosen
+  useEffect(() => {
+    if (isCustomInputOpen) {
+      const t = setTimeout(() => customTechInputRef.current?.focus(), 60);
+      return () => clearTimeout(t);
+    }
+  }, [isCustomInputOpen]);
 
   // Close video modal on Escape
   useEffect(() => {
@@ -113,6 +176,21 @@ export default function TSparkLandingPage() {
     }
   };
 
+  const handleSelectTrack = (trackId: string) => {
+    setSelectedTrack(trackId);
+    setSelectedSubRole('');
+    if (trackId !== 'Other') {
+      setCustomTechText('');
+    }
+  };
+
+  const handleSelectSubRole = (sub: string) => {
+    setSelectedSubRole(sub);
+    if (sub !== 'Other') {
+      setCustomTechText('');
+    }
+  };
+
   // Preserve onBlur WhatsApp abandonment alert if user enters a 10-digit number
   const handlePhoneBlur = () => {
     const cleanPhone = whatsappNumber.replace(/\D/g, '');
@@ -122,7 +200,7 @@ export default function TSparkLandingPage() {
     blurAlertedPhonesRef.current.add(cleanPhone);
     triggerWhatsAppAlert('new_lead', {
       full_name: fullName.trim() || 'Website Visitor (Phone Entered)',
-      tech_stack: techStack.trim() || 'Pending Selection',
+      tech_stack: resolvedTechStack || selectedTrack || 'Pending Selection',
       target_ctc_lpa: 'Abandonment Check',
       booking_date: getTodayDateStr(),
       booking_time: 'Phone Blur Lead',
@@ -145,7 +223,23 @@ export default function TSparkLandingPage() {
       return;
     }
 
-    const effectiveTech = techStack.trim() || 'IT / Software Engineering';
+    if (!selectedTrack) {
+      setValidationError('Please select your technology track.');
+      return;
+    }
+
+    if (selectedTrack !== 'Other' && !selectedSubRole) {
+      setValidationError(`Please pick a specialization under ${selectedTrack}.`);
+      return;
+    }
+
+    if (isCustomInputOpen && !customTechText.trim()) {
+      setValidationError('Please type your exact technology.');
+      customTechInputRef.current?.focus();
+      return;
+    }
+
+    const finalTech = resolvedTechStack || 'IT / Software Engineering';
     setIsSubmitting(true);
 
     try {
@@ -156,7 +250,7 @@ export default function TSparkLandingPage() {
       const payload: DatabaseLead = {
         full_name: fullName.trim(),
         whatsapp_number: whatsappNumber.trim(),
-        tech_stack: effectiveTech,
+        tech_stack: finalTech,
         current_ctc_lpa: 'Not Disclosed',
         target_ctc_lpa: 'Strategy Call',
         notice_period: 'Immediate',
@@ -182,6 +276,7 @@ export default function TSparkLandingPage() {
           : 'TS-' + Math.floor(100000 + Math.random() * 900000);
 
       setConfirmedBookingId(generatedId);
+      setConfirmedTechSummary(finalTech);
       setIsConfirmed(true);
       blurAlertedPhonesRef.current.add(cleanPhone);
 
@@ -208,11 +303,11 @@ export default function TSparkLandingPage() {
     <div className="relative min-h-screen text-white flex flex-col overflow-x-hidden">
       <CinematicBridgeBg />
 
-      {/* 1. Minimal Floating Glass Header */}
+      {/* 1. Ultra-Clean Minimal Floating Glass Header (Logo Left + Book a Call Right) */}
       <header className="sticky top-0 z-40 border-b border-white/10 bg-[#050811]/70 backdrop-blur-xl">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <Link href="/" className="flex items-center gap-2.5 group">
-            <div className="relative h-9 w-9 rounded-xl bg-gradient-to-br from-cyan-500/20 via-indigo-500/20 to-amber-500/20 border border-white/15 flex items-center justify-center shadow-[0_0_24px_rgba(56,189,248,0.25)] group-hover:scale-105 transition-transform">
+            <div className="relative h-9 w-9 rounded-xl bg-gradient-to-br from-cyan-500/20 via-indigo-500/20 to-amber-500/20 border border-white/15 flex items-center justify-center shadow-[0_0_24px_rgba(56,189,248,0.28)] group-hover:scale-105 transition-transform">
               <Sparkles className="h-4 w-4 text-amber-300" />
             </div>
             <span className="font-display font-extrabold text-lg sm:text-xl tracking-tight text-white">
@@ -220,21 +315,13 @@ export default function TSparkLandingPage() {
             </span>
           </Link>
 
-          <div className="flex items-center gap-2.5 sm:gap-3">
-            <Link
-              href="/candidate"
-              className="text-xs sm:text-sm font-medium text-slate-300 hover:text-white px-3 py-1.5 rounded-xl hover:bg-white/5 transition-colors"
-            >
-              Candidate Portal
-            </Link>
-            <button
-              type="button"
-              onClick={scrollToBooking}
-              className="px-3.5 sm:px-4 py-2 rounded-full bg-white hover:bg-slate-100 text-slate-950 font-bold text-xs sm:text-sm shadow-[0_0_24px_rgba(255,255,255,0.2)] transition-all cursor-pointer"
-            >
-              Book a Call
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={scrollToBooking}
+            className="px-4 py-2 rounded-full bg-white hover:bg-slate-100 text-slate-950 font-bold text-xs sm:text-sm shadow-[0_0_24px_rgba(255,255,255,0.2)] transition-all cursor-pointer"
+          >
+            Book a Call
+          </button>
         </div>
       </header>
 
@@ -245,7 +332,11 @@ export default function TSparkLandingPage() {
             {/* Left 7 Cols: Story + Cinematic Video Preview */}
             <div className="lg:col-span-7 space-y-6">
               {/* Eyebrow Pill */}
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/[0.06] border border-white/10 backdrop-blur-md text-xs font-semibold text-slate-200">
+              <div
+                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/[0.06] border border-white/10 backdrop-blur-md text-xs font-semibold text-slate-200 transition-all duration-700 ${
+                  mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'
+                }`}
+              >
                 <span className="relative flex h-2 w-2">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
@@ -254,7 +345,11 @@ export default function TSparkLandingPage() {
               </div>
 
               {/* Headline */}
-              <div className="space-y-3">
+              <div
+                className={`space-y-3 transition-all duration-700 delay-75 ${
+                  mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
+                }`}
+              >
                 <h1 className="font-display text-3xl sm:text-5xl lg:text-[3.25rem] font-extrabold tracking-tight leading-[1.08] text-white">
                   Stop Watching Others Get Offers.{' '}
                   <span className="bg-gradient-to-r from-cyan-300 via-sky-200 to-amber-300 bg-clip-text text-transparent">
@@ -266,51 +361,58 @@ export default function TSparkLandingPage() {
                 </p>
               </div>
 
-              {/* Cinematic Video Card (Inline Preview -> Modal) */}
-              <TiltGlassCard maxTilt={4} className="group cursor-pointer">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setVideoLoadError(false);
-                    setIsVideoOpen(true);
-                  }}
-                  className="w-full text-left p-4 sm:p-5 flex items-center gap-4 cursor-pointer"
-                >
-                  {/* Animated Spark Shimmer Thumbnail */}
-                  <div className="relative w-20 h-16 sm:w-24 sm:h-18 rounded-2xl bg-gradient-to-br from-indigo-950 via-[#0d1730] to-amber-950/60 border border-white/15 flex items-center justify-center shrink-0 overflow-hidden shadow-inner">
-                    <div
-                      aria-hidden="true"
-                      className="absolute inset-0 bg-gradient-to-tr from-cyan-400/15 via-transparent to-amber-400/20 group-hover:opacity-100 opacity-75 transition-opacity"
-                    />
-                    <div className="relative h-10 w-10 rounded-full bg-white text-slate-950 flex items-center justify-center shadow-[0_0_25px_rgba(56,189,248,0.5)] group-hover:scale-110 transition-transform">
-                      <Play className="h-4 w-4 fill-slate-950 ml-0.5" />
+              {/* Cinematic Video Card (Inline Preview -> Continuous Modal) */}
+              <div
+                className={`transition-all duration-700 delay-150 ${
+                  mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
+                }`}
+              >
+                <TiltGlassCard maxTilt={4} className="group cursor-pointer">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVideoLoadError(false);
+                      setIsVideoOpen(true);
+                    }}
+                    className="w-full text-left p-4 sm:p-5 flex items-center gap-4 cursor-pointer"
+                  >
+                    <div className="relative w-20 h-16 sm:w-24 sm:h-18 rounded-2xl bg-gradient-to-br from-indigo-950 via-[#0d1730] to-amber-950/60 border border-white/15 flex items-center justify-center shrink-0 overflow-hidden shadow-inner">
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-0 bg-gradient-to-tr from-cyan-400/15 via-transparent to-amber-400/20 group-hover:opacity-100 opacity-75 transition-opacity"
+                      />
+                      <div className="relative h-10 w-10 rounded-full bg-white text-slate-950 flex items-center justify-center shadow-[0_0_25px_rgba(56,189,248,0.5)] group-hover:scale-110 transition-transform">
+                        <Play className="h-4 w-4 fill-slate-950 ml-0.5" />
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
                         60s Story
                       </span>
+                      <strong className="font-display block text-sm sm:text-base font-bold text-white tracking-tight mt-0.5 group-hover:text-cyan-200 transition-colors">
+                        Watch: How T-Spark Bridges the Gap
+                      </strong>
+                      <span className="block text-xs text-slate-400 mt-0.5">
+                        See the full story in 60 seconds
+                      </span>
                     </div>
-                    <strong className="font-display block text-sm sm:text-base font-bold text-white tracking-tight mt-0.5 group-hover:text-cyan-200 transition-colors">
-                      Watch: How T-Spark Bridges the Gap
-                    </strong>
-                    <span className="block text-xs text-slate-400 mt-0.5">
-                      See the full story in 60 seconds
-                    </span>
-                  </div>
 
-                  <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-white group-hover:translate-x-1 transition-all shrink-0 hidden sm:block" />
-                </button>
-              </TiltGlassCard>
+                    <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-white group-hover:translate-x-1 transition-all shrink-0 hidden sm:block" />
+                  </button>
+                </TiltGlassCard>
+              </div>
 
               {/* 3 Compact Trust Micro-Pills */}
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+              <div
+                className={`flex flex-wrap items-center gap-2 text-xs text-slate-300 transition-all duration-700 delay-200 ${
+                  mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
+                }`}
+              >
                 {[
                   'ATS Resume Rebuild',
                   'Live Interview Support',
-                  'Confidential 1-on-1',
+                  'Personal Candidate Portal',
                 ].map((label) => (
                   <span
                     key={label}
@@ -323,8 +425,13 @@ export default function TSparkLandingPage() {
               </div>
             </div>
 
-            {/* Right 5 Cols: Ultra-Simple 3-Field Booking 3D Glass Card */}
-            <div id="book-call" className="lg:col-span-5 scroll-mt-24">
+            {/* Right 5 Cols: 3-Field Booking Card with 2-Step Cascading Tech Selector */}
+            <div
+              id="book-call"
+              className={`lg:col-span-5 scroll-mt-24 transition-all duration-700 delay-150 ${
+                mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-5'
+              }`}
+            >
               <TiltGlassCard maxTilt={3.5} className="p-5 sm:p-7">
                 {isConfirmed ? (
                   <div className="py-4 text-center space-y-4">
@@ -339,13 +446,14 @@ export default function TSparkLandingPage() {
                         Slot Request Received
                       </h2>
                       <p className="text-xs text-slate-300 leading-relaxed">
-                        Our senior mentor has your details and will reach out on WhatsApp shortly.
+                        Our senior mentor has your request for{' '}
+                        <strong className="text-white">{confirmedTechSummary}</strong> and will reach out on WhatsApp shortly.
                       </p>
                     </div>
                     <div className="pt-2 space-y-2.5">
                       <a
                         href={`https://wa.me/919032598858?text=${encodeURIComponent(
-                          `Hi T-Spark, I just requested a strategy call (${confirmedBookingId}) for ${techStack || 'IT support'}.`
+                          `Hi T-Spark, I just requested a strategy call (${confirmedBookingId}) for ${confirmedTechSummary}.`
                         )}`}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -360,7 +468,9 @@ export default function TSparkLandingPage() {
                           setIsConfirmed(false);
                           setFullName('');
                           setWhatsappNumber('');
-                          setTechStack('');
+                          setSelectedTrack('');
+                          setSelectedSubRole('');
+                          setCustomTechText('');
                         }}
                         className="w-full py-2 text-xs font-medium text-slate-400 hover:text-white transition-colors cursor-pointer"
                       >
@@ -397,7 +507,7 @@ export default function TSparkLandingPage() {
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
                         placeholder="Your name"
-                        className="w-full bg-black/50 border border-white/15 focus:border-cyan-400/70 focus:ring-2 focus:ring-cyan-400/20 rounded-xl px-3.5 py-3 text-sm text-white placeholder:text-slate-500 focus:outline-none transition-all"
+                        className="w-full bg-black/50 border border-white/15 focus:border-cyan-400/70 focus:ring-2 focus:ring-cyan-400/20 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none transition-all"
                       />
                     </div>
 
@@ -418,42 +528,87 @@ export default function TSparkLandingPage() {
                           onChange={(e) => setWhatsappNumber(e.target.value)}
                           onBlur={handlePhoneBlur}
                           placeholder="10-digit WhatsApp number"
-                          className="w-full bg-black/50 border border-white/15 focus:border-cyan-400/70 focus:ring-2 focus:ring-cyan-400/20 rounded-xl pl-12 pr-3.5 py-3 text-sm font-mono tabular-nums text-white placeholder:text-slate-500 focus:outline-none transition-all"
+                          className="w-full bg-black/50 border border-white/15 focus:border-cyan-400/70 focus:ring-2 focus:ring-cyan-400/20 rounded-xl pl-12 pr-3.5 py-2.5 text-sm font-mono tabular-nums text-white placeholder:text-slate-500 focus:outline-none transition-all"
                         />
                       </div>
                     </div>
 
-                    {/* Field 3: Target Role / Technology + 1-Tap Quick-Fill Chips */}
-                    <div className="space-y-2">
-                      <label className="block text-xs font-semibold text-slate-300">
-                        Target Role / Technology
-                      </label>
-                      <input
-                        type="text"
-                        value={techStack}
-                        onChange={(e) => setTechStack(e.target.value)}
-                        placeholder="e.g. Oracle Fusion, Java, DevOps..."
-                        className="w-full bg-black/50 border border-white/15 focus:border-cyan-400/70 focus:ring-2 focus:ring-cyan-400/20 rounded-xl px-3.5 py-3 text-sm text-white placeholder:text-slate-500 focus:outline-none transition-all"
-                      />
-                      <div className="flex flex-wrap gap-1.5">
-                        {QUICK_TECH_CHIPS.map((chip) => {
-                          const active = techStack === chip;
+                    {/* Field 3: Smart 2-Step Cascading Technology Selector */}
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-xs font-semibold text-slate-300">
+                          Select Your Track
+                        </label>
+                        {resolvedTechStack && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-[10px] font-bold text-emerald-300 truncate max-w-[200px]">
+                            <Check className="w-2.5 h-2.5 stroke-[3] shrink-0" />
+                            <span className="truncate">{resolvedTechStack}</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Step 1: 2x3 Interactive Track Pill Grid */}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {TECH_TRACKS.map((track) => {
+                          const isSelected = selectedTrack === track.id;
                           return (
                             <button
-                              key={chip}
+                              key={track.id}
                               type="button"
-                              onClick={() => setTechStack(chip)}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
-                                active
-                                  ? 'bg-cyan-400/20 text-cyan-200 border-cyan-400/50'
+                              onClick={() => handleSelectTrack(track.id)}
+                              className={`px-2.5 py-2 rounded-xl text-xs font-semibold border text-center transition-all cursor-pointer ${
+                                isSelected
+                                  ? 'bg-gradient-to-r from-cyan-400/20 to-amber-400/15 text-white border-cyan-300/70 shadow-[0_0_18px_rgba(56,189,248,0.28)]'
                                   : 'bg-white/[0.04] text-slate-300 border-white/10 hover:border-white/25 hover:text-white'
                               }`}
                             >
-                              {chip}
+                              {track.label}
                             </button>
                           );
                         })}
                       </div>
+
+                      {/* Step 2: Smooth Sub-Role Reveal */}
+                      {activeTrackObj && activeTrackObj.subs.length > 0 && (
+                        <div className="rounded-xl bg-black/45 border border-white/10 p-2.5 space-y-1.5">
+                          <span className="block text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                            {activeTrackObj.label} Specialization
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {activeTrackObj.subs.map((sub) => {
+                              const activeSub = selectedSubRole === sub;
+                              return (
+                                <button
+                                  key={sub}
+                                  type="button"
+                                  onClick={() => handleSelectSubRole(sub)}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer ${
+                                    activeSub
+                                      ? 'bg-white text-slate-950 border-white font-bold shadow-sm'
+                                      : 'bg-white/[0.04] text-slate-300 border-white/10 hover:border-white/25 hover:text-white'
+                                  }`}
+                                >
+                                  {sub}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Inline Custom Technology Input (Other at Step 1 or Step 2) */}
+                      {isCustomInputOpen && (
+                        <div>
+                          <input
+                            ref={customTechInputRef}
+                            type="text"
+                            value={customTechText}
+                            onChange={(e) => setCustomTechText(e.target.value)}
+                            placeholder="Type your exact technology (e.g. Angular, Oracle HCM)..."
+                            className="w-full bg-black/60 border border-cyan-400/50 focus:border-cyan-300 focus:ring-2 focus:ring-cyan-400/20 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder:text-slate-500 focus:outline-none transition-all"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <button
@@ -485,10 +640,9 @@ export default function TSparkLandingPage() {
           </div>
         </section>
 
-        {/* 3. Single Compact "The T-Spark Bridge" Section */}
-        <section className="max-w-6xl mx-auto px-4 sm:px-6 pb-14 space-y-8">
+        {/* 3. Compact "The T-Spark Bridge" + Personal Candidate Portal Highlight */}
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 pb-14 space-y-6">
           <div className="relative">
-            {/* Subtle glowing horizontal spark line on desktop */}
             <div
               aria-hidden="true"
               className="hidden md:block absolute top-1/2 left-8 right-8 h-px -translate-y-1/2 bg-gradient-to-r from-cyan-400/20 via-indigo-400/40 to-amber-400/25 pointer-events-none"
@@ -527,6 +681,40 @@ export default function TSparkLandingPage() {
             </div>
           </div>
 
+          {/* Dedicated Personal Candidate Portal Highlight Card */}
+          <TiltGlassCard maxTilt={2.5} className="p-5 sm:p-6">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+              <div className="space-y-1.5 max-w-2xl">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                  <Sparkles className="w-3 h-3" />
+                  <span>Included With Onboarding</span>
+                </span>
+                <h2 className="font-display text-lg sm:text-xl font-extrabold text-white tracking-tight">
+                  Your Own Personal Candidate Portal
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  Every onboarded candidate gets a dedicated personal portal to manage their master resume, book verified interview slots, and track every scheduled round in real time.
+                </p>
+              </div>
+
+              {/* Miniature UI Preview Strip */}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.05] border border-white/15 text-xs font-semibold text-white">
+                  <FileCheck2 className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Master Resume</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.05] border border-white/15 text-xs font-semibold text-white">
+                  <CalendarCheck className="w-3.5 h-3.5 text-cyan-300" />
+                  <span>Verified Slots</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.05] border border-white/15 text-xs font-semibold text-white">
+                  <Activity className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Live Schedule</span>
+                </span>
+              </div>
+            </div>
+          </TiltGlassCard>
+
           {/* Technologies & Commitment Strip */}
           <div className="rounded-2xl bg-[#0b1121]/70 backdrop-blur-xl border border-white/10 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -546,7 +734,7 @@ export default function TSparkLandingPage() {
                 Dedicated 1-on-1 Backing
               </span>
               <span className="text-slate-600">•</span>
-              <span>Verified Slot System</span>
+              <span>Personal Portal Included</span>
               <span className="text-slate-600">•</span>
               <span>Strict Privacy</span>
             </div>
@@ -554,29 +742,23 @@ export default function TSparkLandingPage() {
         </section>
       </main>
 
-      {/* 4. Minimal Clean Footer */}
+      {/* 4. Minimal Clean Footer (No Public Candidate Portal Link) */}
       <footer className="border-t border-white/10 bg-[#050811]/70 backdrop-blur-md py-6">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
           <p>© 2026 T-Spark Solutions. All rights reserved.</p>
-          <div className="flex items-center gap-4">
-            <Link href="/candidate" className="hover:text-white transition-colors">
-              Candidate Portal
-            </Link>
-            <span className="text-slate-700">•</span>
-            <a
-              href="https://wa.me/919032598858"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-emerald-400 hover:text-emerald-300 transition-colors"
-            >
-              <PhoneCall className="w-3.5 h-3.5" />
-              <span>WhatsApp Support</span>
-            </a>
-          </div>
+          <a
+            href="https://wa.me/919032598858"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 text-emerald-400 hover:text-emerald-300 transition-colors"
+          >
+            <PhoneCall className="w-3.5 h-3.5" />
+            <span>WhatsApp Support</span>
+          </a>
         </div>
       </footer>
 
-      {/* Cinematic Video Lightbox Modal */}
+      {/* Instant Continuous Cinematic Video Lightbox Modal (Zero Gating) */}
       {isVideoOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/85 backdrop-blur-lg flex items-center justify-center p-4"
@@ -601,24 +783,10 @@ export default function TSparkLandingPage() {
             </div>
 
             {videoLoadError ? (
-              <div className="rounded-2xl bg-black/60 border border-white/10 p-8 text-center space-y-4">
-                <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center mx-auto text-amber-300">
-                  <Sparkles className="w-6 h-6" />
-                </div>
-                <p className="text-sm text-slate-200 max-w-md mx-auto">
-                  Intro video coming right up — book a quick call to get the full walkthrough.
+              <div className="rounded-2xl bg-black/60 border border-white/10 p-8 text-center">
+                <p className="text-xs sm:text-sm text-slate-300">
+                  Video file not found — place tspark-promo.mp4 in /public
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsVideoOpen(false);
-                    scrollToBooking();
-                  }}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-slate-950 font-bold text-xs cursor-pointer"
-                >
-                  <span>Book Your Free Strategy Call</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
               </div>
             ) : embedUrl ? (
               <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black">
@@ -636,9 +804,10 @@ export default function TSparkLandingPage() {
                   src={promoVideoSrc}
                   controls
                   autoPlay
+                  loop
                   playsInline
                   onError={() => setVideoLoadError(true)}
-                  className="max-h-[78vh] w-auto max-w-full mx-auto rounded-2xl"
+                  className="max-h-[80vh] w-auto max-w-full mx-auto rounded-2xl shadow-2xl"
                 />
               </div>
             )}
