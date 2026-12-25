@@ -38,6 +38,7 @@ import {
   useLiveNow,
   isSlotPassed,
   format24hToSlotTime,
+  parseTimeToMinutes,
 } from '@/lib/dates';
 import { compressScreenshotFile } from '@/lib/imageCompress';
 import { VisualDatePickerButton, VisualTimePickerButton } from '@/components/VisualDateTimePickers';
@@ -89,6 +90,21 @@ export default function InstantEmergencyBookingPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [bookedSuccess, setBookedSuccess] = useState<DatabaseInterviewSlot | null>(null);
+
+  const isDateEdited = Boolean(
+    screenshotVerified &&
+      scannedDate &&
+      selectedDate &&
+      selectedDate.trim() !== scannedDate.trim()
+  );
+  const isTimeEdited = Boolean(
+    screenshotVerified &&
+      scannedTime &&
+      selectedTime &&
+      parseTimeToMinutes(selectedTime) !== parseTimeToMinutes(scannedTime)
+  );
+  const isDateOrTimeEdited = isDateEdited || isTimeEdited;
+  const effectiveScreenshotVerified = screenshotVerified && !isDateOrTimeEdited;
 
   // Fetch all active booked slots to calculate collisions in real-time
   const fetchActiveSlots = async () => {
@@ -210,7 +226,7 @@ export default function InstantEmergencyBookingPage() {
     setSelectedDate('');
     setSelectedTime('');
     setJdNotes('');
-    setScanStatusText('Uploading to Drive & scanning screenshot... ⚡');
+    setScanStatusText('Scanning...');
 
     try {
       const compressedFile = await compressScreenshotFile(file, 1024, 0.7);
@@ -445,7 +461,7 @@ export default function InstantEmergencyBookingPage() {
         status: 'requested' as const,
         round_fee: '₹3,000',
         screenshot_path: screenshotPath,
-        screenshot_verified: screenshotVerified,
+        screenshot_verified: effectiveScreenshotVerified,
       };
 
       const res = await fetch('/api/candidate/create-slot', {
@@ -687,7 +703,7 @@ export default function InstantEmergencyBookingPage() {
                 {isScanningInvite ? (
                   <div className="flex items-center gap-2 text-xs text-zinc-300 pt-2 border-t border-zinc-800">
                     <RefreshCw className="w-3.5 h-3.5 animate-spin text-white" />
-                    <span>{scanStatusText || 'Scanning screenshot for interview details...'}</span>
+                    <span>{scanStatusText || 'Scanning...'}</span>
                   </div>
                 ) : screenshotVerified ? (
                   <div className="space-y-1.5">
@@ -695,6 +711,11 @@ export default function InstantEmergencyBookingPage() {
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                       <span>Auto-Scanned — details pre-filled</span>
                     </div>
+                    {isDateOrTimeEdited && (
+                      <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-xl">
+                        Date/time edited — will submit as Unverified for Admin check
+                      </div>
+                    )}
                     {scannedDate && todayStr && scannedDate < todayStr && (
                       <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-xl">
                         Note: This invite date ({scannedDate}) has passed — please pick an upcoming slot.
@@ -836,14 +857,12 @@ export default function InstantEmergencyBookingPage() {
                       key={dateStr}
                       type="button"
                       onClick={() => {
-                        if (scannedDate && dateStr !== scannedDate) setScreenshotVerified(false);
                         setSelectedDate(dateStr);
                         const avail = getTimeSlotsAvailability(dateStr, existingSlots);
                         const firstFree = avail.find(
                           (a) => !a.isBooked && !isSlotPassed(dateStr, a.time, liveNow || new Date())
                         );
                         if (firstFree) {
-                          if (scannedTime && firstFree.time !== scannedTime) setScreenshotVerified(false);
                           setSelectedTime(firstFree.time);
                         }
                       }}
@@ -877,7 +896,6 @@ export default function InstantEmergencyBookingPage() {
                   value={selectedDate}
                   todayStr={todayStr}
                   onChange={(newDate) => {
-                    if (scannedDate && newDate !== scannedDate) setScreenshotVerified(false);
                     setSelectedDate(newDate);
                   }}
                 />
@@ -974,7 +992,6 @@ export default function InstantEmergencyBookingPage() {
                       key={time}
                       type="button"
                       onClick={() => {
-                        if (scannedTime && time !== scannedTime) setScreenshotVerified(false);
                         setSelectedTime(time);
                       }}
                       className={`py-2 px-2.5 rounded-xl border text-[11px] font-mono font-bold transition-all text-center flex items-center justify-center gap-1 cursor-pointer ${
@@ -996,7 +1013,6 @@ export default function InstantEmergencyBookingPage() {
                   selectedDate={selectedDate}
                   now={liveNow}
                   onChange={(newTime) => {
-                    if (scannedTime && newTime !== scannedTime) setScreenshotVerified(false);
                     setSelectedTime(newTime);
                   }}
                 />

@@ -44,6 +44,7 @@ import {
   isSlotPassed,
   getSlotTimestampMs,
   format24hToSlotTime,
+  parseTimeToMinutes,
 } from '@/lib/dates';
 import { compressScreenshotFile } from '@/lib/imageCompress';
 import { VisualDatePickerButton, VisualTimePickerButton } from '@/components/VisualDateTimePickers';
@@ -416,7 +417,7 @@ export default function CandidatePortal() {
       scheduled_time: '',
       jd_text: '',
     });
-    setScanStatusText('Uploading to Drive & scanning screenshot... ⚡');
+    setScanStatusText('Scanning...');
 
     try {
       const compressedFile = await compressScreenshotFile(file, 1024, 0.7);
@@ -642,7 +643,7 @@ export default function CandidatePortal() {
       status: 'requested' as const,
       round_fee: '0',
       screenshot_path: screenshotPath,
-      screenshot_verified: screenshotVerified,
+      screenshot_verified: effectiveScreenshotVerified,
     };
 
     try {
@@ -788,6 +789,21 @@ export default function CandidatePortal() {
       setIsSavingProfile(false);
     }
   };
+
+  const isDateEdited = Boolean(
+    screenshotVerified &&
+      scannedDate &&
+      slotForm.scheduled_date &&
+      slotForm.scheduled_date.trim() !== scannedDate.trim()
+  );
+  const isTimeEdited = Boolean(
+    screenshotVerified &&
+      scannedTime &&
+      slotForm.scheduled_time &&
+      parseTimeToMinutes(slotForm.scheduled_time) !== parseTimeToMinutes(scannedTime)
+  );
+  const isDateOrTimeEdited = isDateEdited || isTimeEdited;
+  const effectiveScreenshotVerified = screenshotVerified && !isDateOrTimeEdited;
 
   const mySlots = [...allSlots]
     .filter((s) => s.client_id === currentClient?.id)
@@ -1405,7 +1421,7 @@ export default function CandidatePortal() {
                   {isScanningInvite ? (
                     <div className="flex items-center gap-2 text-xs text-zinc-300 pt-2 border-t border-zinc-800">
                       <RefreshCw className="w-3.5 h-3.5 animate-spin text-white" />
-                      <span>{scanStatusText || 'Scanning screenshot for interview details...'}</span>
+                      <span>{scanStatusText || 'Scanning...'}</span>
                     </div>
                   ) : screenshotVerified ? (
                     <div className="space-y-1.5">
@@ -1413,6 +1429,11 @@ export default function CandidatePortal() {
                         <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                         <span>Auto-Scanned — details pre-filled below</span>
                       </div>
+                      {isDateOrTimeEdited && (
+                        <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-xl">
+                          Date/time edited — will submit as Unverified for Admin check
+                        </div>
+                      )}
                       {scannedDate && todayStr && scannedDate < todayStr && (
                         <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-xl">
                           Note: This invite date ({scannedDate}) has passed — please pick an upcoming slot below.
@@ -1515,14 +1536,12 @@ export default function CandidatePortal() {
                         key={dateStr}
                         type="button"
                         onClick={() => {
-                          if (scannedDate && dateStr !== scannedDate) setScreenshotVerified(false);
                           setSlotForm((prev) => ({ ...prev, scheduled_date: dateStr }));
                           const avail = getTimeSlotsAvailability(dateStr, allSlots);
                           const firstFree = avail.find(
                             (a) => !a.isBooked && !isSlotPassed(dateStr, a.time, liveNow || new Date())
                           );
                           if (firstFree) {
-                            if (scannedTime && firstFree.time !== scannedTime) setScreenshotVerified(false);
                             setSlotForm((prev) => ({ ...prev, scheduled_time: firstFree.time }));
                           }
                         }}
@@ -1556,7 +1575,6 @@ export default function CandidatePortal() {
                     value={slotForm.scheduled_date}
                     todayStr={todayStr}
                     onChange={(newDate) => {
-                      if (scannedDate && newDate !== scannedDate) setScreenshotVerified(false);
                       setSlotForm((prev) => ({ ...prev, scheduled_date: newDate }));
                     }}
                   />
@@ -1585,7 +1603,6 @@ export default function CandidatePortal() {
                           type="button"
                           disabled={passed}
                           onClick={() => {
-                            if (scannedTime && time !== scannedTime) setScreenshotVerified(false);
                             setSlotForm((prev) => ({ ...prev, scheduled_time: time }));
                           }}
                           title={passed ? 'Time has passed' : isBooked ? `Clash: ${conflictInfo}` : undefined}
@@ -1626,7 +1643,6 @@ export default function CandidatePortal() {
                     selectedDate={slotForm.scheduled_date}
                     now={liveNow}
                     onChange={(newTime) => {
-                      if (scannedTime && newTime !== scannedTime) setScreenshotVerified(false);
                       setSlotForm((prev) => ({ ...prev, scheduled_time: newTime }));
                     }}
                   />
