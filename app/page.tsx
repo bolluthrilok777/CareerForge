@@ -58,16 +58,6 @@ const TECH_TRACKS: Array<{ id: string; label: string; subs: string[] }> = [
   },
 ];
 
-const ALL_DOMAINS = [
-  'Oracle Fusion',
-  'SAP',
-  'Java / Spring',
-  'React / Angular',
-  'Python / Data',
-  'AWS / Azure / DevOps',
-  'QA Automation',
-];
-
 function getYoutubeEmbedUrl(url: string): string | null {
   try {
     const u = new URL(url);
@@ -714,31 +704,6 @@ export default function TSparkLandingPage() {
               </div>
             </div>
           </TiltGlassCard>
-
-          {/* Technologies & Commitment Strip */}
-          <div className="rounded-2xl bg-[#0b1121]/70 backdrop-blur-xl border border-white/10 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {ALL_DOMAINS.map((domain) => (
-                <span
-                  key={domain}
-                  className="px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-[11px] font-medium text-slate-200"
-                >
-                  {domain}
-                </span>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-300 shrink-0">
-              <span className="inline-flex items-center gap-1 text-emerald-300">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                Dedicated 1-on-1 Backing
-              </span>
-              <span className="text-slate-600">•</span>
-              <span>Personal Portal Included</span>
-              <span className="text-slate-600">•</span>
-              <span>Strict Privacy</span>
-            </div>
-          </div>
         </section>
       </main>
 
@@ -803,9 +768,13 @@ export default function TSparkLandingPage() {
                 <video
                   src={promoVideoSrc}
                   controls
+                  controlsList="nodownload noplaybackrate"
+                  disablePictureInPicture
+                  disableRemotePlayback
                   autoPlay
                   loop
                   playsInline
+                  onContextMenu={(e) => e.preventDefault()}
                   onError={() => setVideoLoadError(true)}
                   className="max-h-[80vh] w-auto max-w-full mx-auto rounded-2xl shadow-2xl"
                 />
