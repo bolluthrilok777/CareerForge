@@ -1138,9 +1138,18 @@ export default function MobileAdminCommandCenter() {
 
   const normalizedCandidateSearch = candidateSearch.trim().toLowerCase();
   const filteredClients = [...clients]
-    .filter(
-      (c) => !normalizedCandidateSearch || (c.full_name || '').toLowerCase().includes(normalizedCandidateSearch)
-    )
+    .filter((c) => {
+      if (!normalizedCandidateSearch) return true;
+      const nameMatch = (c.full_name || '').toLowerCase().includes(normalizedCandidateSearch);
+      const phoneMatch = (c.whatsapp_number || '').toLowerCase().includes(normalizedCandidateSearch);
+      const stackMatch = (c.tech_stack || '').toLowerCase().includes(normalizedCandidateSearch);
+      const companyMatch = slots.some(
+        (s) =>
+          s.client_id === c.id &&
+          (s.company_name || '').toLowerCase().includes(normalizedCandidateSearch)
+      );
+      return nameMatch || phoneMatch || stackMatch || companyMatch;
+    })
     .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
 
   // Helper to reliably distinguish Emergency/Instant per-round slots vs Enrolled Retainer Candidates
@@ -1184,8 +1193,13 @@ export default function MobileAdminCommandCenter() {
       if (interviewStatusTab === 'declined' && !isDeclinedStatus(slot)) return false;
       if (slotFilter === 'emergency' && !isEmergencySlot(slot)) return false;
       if (slotFilter === 'candidates' && isEmergencySlot(slot)) return false;
-      if (normalizedInterviewSearch && !(slot.company_name || '').toLowerCase().includes(normalizedInterviewSearch)) {
-        return false;
+      if (normalizedInterviewSearch) {
+        const client = clients.find((c) => c.id === slot.client_id) || slot.client;
+        const candName = (slot.candidate_name || client?.full_name || '').toLowerCase();
+        const compName = (slot.company_name || '').toLowerCase();
+        if (!compName.includes(normalizedInterviewSearch) && !candName.includes(normalizedInterviewSearch)) {
+          return false;
+        }
       }
       return true;
     })
@@ -1533,7 +1547,7 @@ export default function MobileAdminCommandCenter() {
                   type="text"
                   value={interviewSearch}
                   onChange={(e) => setInterviewSearch(e.target.value)}
-                  placeholder="Search by company name..."
+                  placeholder="Search by company or candidate name..."
                   className="w-full bg-black border border-zinc-800 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none transition-colors"
                 />
                 {interviewSearch && (
@@ -1766,7 +1780,7 @@ export default function MobileAdminCommandCenter() {
                   type="text"
                   value={candidateSearch}
                   onChange={(e) => setCandidateSearch(e.target.value)}
-                  placeholder="Search by candidate name..."
+                  placeholder="Search by candidate or company name..."
                   className="w-full bg-black border border-zinc-800 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none transition-colors"
                 />
                 {candidateSearch && (
@@ -2011,7 +2025,7 @@ export default function MobileAdminCommandCenter() {
                   type="text"
                   value={leadSearch}
                   onChange={(e) => setLeadSearch(e.target.value)}
-                  placeholder="Search by candidate name..."
+                  placeholder="Search by candidate or company name..."
                   className="w-full bg-black border border-zinc-800 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none transition-colors"
                 />
                 {leadSearch && (

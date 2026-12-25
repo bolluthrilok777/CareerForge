@@ -29,7 +29,7 @@ import {
   getTimeSlotsAvailability,
   STANDARD_TIME_SLOTS
 } from '@/lib/slotCollision';
-import { parseSlotProof, serializeSlotProof } from '@/lib/inviteProof';
+import { serializeSlotProof } from '@/lib/inviteProof';
 import {
   getUpcomingDates,
   getTodayDateStr,
@@ -81,6 +81,7 @@ export default function InstantEmergencyBookingPage() {
   const [screenshotVerified, setScreenshotVerified] = useState(false);
   const [scannedDate, setScannedDate] = useState<string | null>(null);
   const [scannedTime, setScannedTime] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const liveNow = useLiveNow(30000);
 
@@ -194,6 +195,7 @@ export default function InstantEmergencyBookingPage() {
     setInvitePreviewUrl(localUrl);
     setIsScanningInvite(true);
     setErrorMessage(null);
+    setUploadError(null);
     setInviteVerified(false);
     setScreenshotVerified(false);
     setScreenshotPath(null);
@@ -206,7 +208,8 @@ export default function InstantEmergencyBookingPage() {
     setIsCustomRound(false);
     setCustomRoundText('');
     setSelectedDate('');
-    setSelectedTime(DEFAULT_SLOT_TIME);
+    setSelectedTime('');
+    setJdNotes('');
     setScanStatusText('Uploading to Drive & scanning screenshot... ⚡');
 
     try {
@@ -246,13 +249,16 @@ export default function InstantEmergencyBookingPage() {
       // 1. Handle Upload Result
       if (uploadSettled.status === 'fulfilled' && uploadSettled.value?.success && uploadSettled.value?.screenshot_path) {
         setScreenshotPath(uploadSettled.value.screenshot_path);
+        setUploadError(null);
       } else {
         const uploadErr =
           uploadSettled.status === 'rejected'
             ? uploadSettled.reason
             : uploadSettled.value?.error || 'Upload failed';
         console.error('❌ Screenshot upload error:', uploadErr);
-        setErrorMessage('Screenshot upload failed — please re-attach before submitting.');
+        setScreenshotPath(null);
+        setUploadError('Screenshot upload failed — please retry');
+        setErrorMessage('Screenshot upload failed — please retry');
       }
 
       // 2. Handle AI Scan Result
@@ -287,8 +293,8 @@ export default function InstantEmergencyBookingPage() {
         setScreenshotVerified(false);
         setScannedDate(null);
         setScannedTime(null);
-        setSelectedDate(todayStr || getTodayDateStr());
-        setSelectedTime(DEFAULT_SLOT_TIME);
+        setSelectedDate('');
+        setSelectedTime('');
       }
     } catch (err) {
       console.error('Scan error:', err);
@@ -296,8 +302,8 @@ export default function InstantEmergencyBookingPage() {
       setScreenshotVerified(false);
       setScannedDate(null);
       setScannedTime(null);
-      setSelectedDate(todayStr || getTodayDateStr());
-      setSelectedTime(DEFAULT_SLOT_TIME);
+      setSelectedDate('');
+      setSelectedTime('');
     } finally {
       setIsScanningInvite(false);
       setScanStatusText(null);
@@ -312,10 +318,18 @@ export default function InstantEmergencyBookingPage() {
     setInviteVerified(false);
     setScreenshotVerified(false);
     setScreenshotPath(null);
+    setUploadError(null);
     setScreenshotStepUnlocked(false);
     setScannedDate(null);
     setScannedTime(null);
     setOcrData(null);
+    setCompanyName('');
+    setRoundType('Technical Coding L1');
+    setIsCustomRound(false);
+    setCustomRoundText('');
+    setSelectedDate('');
+    setSelectedTime('');
+    setJdNotes('');
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -509,21 +523,20 @@ export default function InstantEmergencyBookingPage() {
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-zinc-500">Verification</span>
-                {(() => {
-                  const proof = parseSlotProof(bookedSuccess.jd_text);
-                  return proof.hasScreenshot ? (
-                    <span className="text-emerald-400 font-bold font-sans flex items-center gap-1">
-                      <span>👁️ Verified Screenshot</span>
-                      <span className="text-[10px] text-emerald-400/80 font-mono">
-                        ({proof.confidence || 95}%)
-                      </span>
-                    </span>
-                  ) : (
-                    <span className="text-amber-400 font-bold font-sans">
-                      ⚠️ Unverified (No Screenshot Attached)
-                    </span>
-                  );
-                })()}
+                {bookedSuccess.screenshot_verified ? (
+                  <span className="text-emerald-400 font-bold font-sans flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Verified</span>
+                  </span>
+                ) : bookedSuccess.screenshot_path ? (
+                  <span className="text-amber-400 font-bold font-sans">
+                    Unverified (Pending Admin Check)
+                  </span>
+                ) : (
+                  <span className="text-amber-400 font-bold font-sans">
+                    ⚠️ Unverified (No Screenshot Attached)
+                  </span>
+                )}
               </div>
             </div>
 
@@ -656,6 +669,13 @@ export default function InstantEmergencyBookingPage() {
                     <X className="w-4 h-4" />
                   </button>
                 </div>
+
+                {uploadError && (
+                  <div className="flex items-center gap-2 text-xs font-bold text-red-400 bg-red-500/10 border border-red-500/30 px-3 py-2 rounded-xl">
+                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                    <span>{uploadError}</span>
+                  </div>
+                )}
 
                 {isScanningInvite ? (
                   <div className="flex items-center gap-2 text-xs text-zinc-300 pt-2 border-t border-zinc-800">

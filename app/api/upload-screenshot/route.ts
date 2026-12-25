@@ -35,7 +35,7 @@ export async function POST(request: Request) {
       file.name ||
       `${new Date().toISOString().slice(0, 10)}_interview_screenshot.jpg`;
 
-    const res = await fetch(webhookUrl, {
+    const res = await fetch(`${webhookUrl}?secret=${encodeURIComponent(secret)}`, {
       method: 'POST',
       redirect: 'follow',
       headers: { 'Content-Type': 'application/json' },

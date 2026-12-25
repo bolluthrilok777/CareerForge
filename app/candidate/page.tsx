@@ -19,7 +19,8 @@ import {
   AlertTriangle,
   MessageCircle,
   Edit3,
-  User
+  User,
+  Trash2
 } from 'lucide-react';
 import {
   supabase,
@@ -33,7 +34,7 @@ import {
   getTimeSlotsAvailability,
   STANDARD_TIME_SLOTS
 } from '@/lib/slotCollision';
-import { parseSlotProof, serializeSlotProof } from '@/lib/inviteProof';
+import { serializeSlotProof } from '@/lib/inviteProof';
 import {
   getUpcomingDates,
   getTodayDateStr,
@@ -134,6 +135,9 @@ export default function CandidatePortal() {
   const [screenshotVerified, setScreenshotVerified] = useState(false);
   const [scannedDate, setScannedDate] = useState<string | null>(null);
   const [scannedTime, setScannedTime] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [confirmDeleteSlotId, setConfirmDeleteSlotId] = useState<string | null>(null);
+  const [deletingSlotId, setDeletingSlotId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const liveNow = useLiveNow(30000);
 
@@ -400,6 +404,7 @@ export default function CandidatePortal() {
     setInviteVerified(false);
     setScreenshotVerified(false);
     setScreenshotPath(null);
+    setUploadError(null);
     setScreenshotStepUnlocked(false);
     setScannedDate(null);
     setScannedTime(null);
@@ -410,7 +415,7 @@ export default function CandidatePortal() {
       company_name: '',
       round_type: 'Technical Coding L1',
       scheduled_date: '',
-      scheduled_time: DEFAULT_SLOT_TIME,
+      scheduled_time: '',
       jd_text: '',
     });
     setScanStatusText('Uploading to Drive & scanning screenshot... ⚡');
@@ -452,13 +457,16 @@ export default function CandidatePortal() {
       // 1. Handle Upload Result
       if (uploadSettled.status === 'fulfilled' && uploadSettled.value?.success && uploadSettled.value?.screenshot_path) {
         setScreenshotPath(uploadSettled.value.screenshot_path);
+        setUploadError(null);
       } else {
         const uploadErr =
           uploadSettled.status === 'rejected'
             ? uploadSettled.reason
             : uploadSettled.value?.error || 'Upload failed';
         console.error('❌ Screenshot upload error:', uploadErr);
-        showToast('Screenshot upload failed — please re-upload before submitting.');
+        setScreenshotPath(null);
+        setUploadError('Screenshot upload failed — please retry');
+        showToast('Screenshot upload failed — please retry');
       }
 
       // 2. Handle AI Scan Result
@@ -497,10 +505,10 @@ export default function CandidatePortal() {
           ...prev,
           company_name: '',
           round_type: 'Technical Coding L1',
-          scheduled_date: todayStr || getTodayDateStr(),
-          scheduled_time: DEFAULT_SLOT_TIME,
+          scheduled_date: '',
+          scheduled_time: '',
         }));
-        showToast('Screenshot attached — please fill or confirm details below.');
+        showToast('Screenshot attached — please fill details manually below.');
       }
     } catch (err) {
       console.error('Scan error:', err);
@@ -522,11 +530,43 @@ export default function CandidatePortal() {
     setInviteVerified(false);
     setScreenshotVerified(false);
     setScreenshotPath(null);
+    setUploadError(null);
     setScreenshotStepUnlocked(false);
     setScannedDate(null);
     setScannedTime(null);
     setOcrData(null);
+    setSlotForm({
+      company_name: '',
+      round_type: 'Technical Coding L1',
+      scheduled_date: '',
+      scheduled_time: '',
+      jd_text: '',
+    });
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleDeletePendingSlot = async (slotId: string) => {
+    if (!currentClient?.id) return;
+    setDeletingSlotId(slotId);
+    try {
+      const res = await fetch('/api/candidate/delete-slot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slotId, candidateId: currentClient.id }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Could not delete slot');
+      }
+      setAllSlots((prev) => prev.filter((s) => s.id !== slotId));
+      setConfirmDeleteSlotId(null);
+      broadcastSync('SLOT_UPDATED', { slotId, deleted: true });
+      showToast('Interview request deleted.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete slot.');
+    } finally {
+      setDeletingSlotId(null);
+    }
   };
 
   // Submit Slot Request with Strict Asterisk Field Validation
@@ -1039,7 +1079,8 @@ export default function CandidatePortal() {
             ) : (
               <div className="divide-y divide-zinc-800">
                 {mySlots.map((slot) => {
-                  const proof = parseSlotProof(slot.jd_text);
+                  const isApproved = slot.status === 'approved';
+                  const isConfirmingDelete = confirmDeleteSlotId === slot.id;
 
                   return (
                     <div key={slot.id} className="py-3.5 first:pt-0 last:pb-0 space-y-2.5">
@@ -1084,6 +1125,36 @@ export default function CandidatePortal() {
 
                         {/* Actions & Status Badge - Responsive & never popping out */}
                         <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
+                          {!isApproved && (
+                            isConfirmingDelete ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={deletingSlotId === slot.id}
+                                  onClick={() => handleDeletePendingSlot(slot.id)}
+                                  className="text-[10px] font-extrabold bg-red-500 hover:bg-red-400 text-white px-2 py-1 rounded-lg cursor-pointer disabled:opacity-50"
+                                >
+                                  {deletingSlotId === slot.id ? 'Deleting...' : 'Confirm Delete?'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteSlotId(null)}
+                                  className="text-[10px] font-bold bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 px-2 py-1 rounded-lg cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteSlotId(slot.id)}
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 px-2.5 py-1 rounded-lg transition-colors cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Delete</span>
+                              </button>
+                            )
+                          )}
                           <button
                             type="button"
                             onClick={() => handleOpenEditMySlot(slot)}
@@ -1181,8 +1252,6 @@ export default function CandidatePortal() {
                     (slot.client?.full_name
                       ? `${slot.client.full_name.split(' ')[0]} ${slot.client.full_name.split(' ')[1]?.[0] || ''}.`
                       : 'Candidate');
-                  const proof = parseSlotProof(slot.jd_text);
-
                   return (
                     <div key={slot.id} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between text-xs gap-2">
                       <div>
@@ -1199,9 +1268,13 @@ export default function CandidatePortal() {
                         </div>
                         <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                           <span className="text-[11px] text-zinc-400">{slot.round_type}</span>
-                          {proof.hasScreenshot ? (
+                          {slot.screenshot_verified ? (
                             <span className="text-[9px] text-emerald-400 font-bold bg-emerald-500/10 px-1.5 py-0.2 rounded border border-emerald-500/20">
                               ✓ Verified
+                            </span>
+                          ) : slot.screenshot_path ? (
+                            <span className="text-[9px] text-amber-400/80 font-bold bg-amber-500/10 px-1.5 py-0.2 rounded border border-amber-500/20">
+                              Unverified (Pending Admin Check)
                             </span>
                           ) : (
                             <span className="text-[9px] text-amber-400/80 font-bold bg-amber-500/10 px-1.5 py-0.2 rounded border border-amber-500/20">
@@ -1316,6 +1389,13 @@ export default function CandidatePortal() {
                       <X className="w-4 h-4" />
                     </button>
                   </div>
+
+                  {uploadError && (
+                    <div className="flex items-center gap-2 text-xs font-bold text-red-400 bg-red-500/10 border border-red-500/30 px-3 py-2 rounded-xl">
+                      <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                      <span>{uploadError}</span>
+                    </div>
+                  )}
 
                   {isScanningInvite ? (
                     <div className="flex items-center gap-2 text-xs text-zinc-300 pt-2 border-t border-zinc-800">
