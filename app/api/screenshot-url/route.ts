@@ -78,7 +78,8 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // 2. Legacy Supabase Storage path (backward compatibility)
+    // 2. Supabase Storage path (supports both "supabase:<path>" and legacy plain "<path>")
+    const storagePath = path.startsWith('supabase:') ? path.slice('supabase:'.length).trim() : path;
     const supabaseAdmin = getSupabaseAdmin();
     if (!supabaseAdmin) {
       return NextResponse.json(
@@ -89,7 +90,7 @@ export async function GET(request: NextRequest) {
 
     const { data, error } = await supabaseAdmin.storage
       .from(BUCKET_NAME)
-      .createSignedUrl(path, 3600);
+      .createSignedUrl(storagePath, 3600);
 
     if (error || !data?.signedUrl) {
       console.error('❌ Failed to generate signed screenshot URL:', error?.message);

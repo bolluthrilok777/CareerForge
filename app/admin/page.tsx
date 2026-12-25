@@ -67,7 +67,7 @@ export default function MobileAdminCommandCenter() {
 
   // Tab: 'slots' | 'clients' | 'leads'
   const [activeTab, setActiveTab] = useState<'slots' | 'clients' | 'leads'>('slots');
-  const [interviewStatusTab, setInterviewStatusTab] = useState<'pending' | 'approved' | 'declined' | 'all'>('pending');
+  const [interviewStatusTab, setInterviewStatusTab] = useState<'all' | 'pending' | 'approved' | 'declined'>('all');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [interviewSearch, setInterviewSearch] = useState('');
   const [candidateSearch, setCandidateSearch] = useState('');
@@ -710,25 +710,32 @@ export default function MobileAdminCommandCenter() {
   const handleSetSlotStatus = async (slotId: string, newStatus: DatabaseInterviewSlot['status']) => {
     const dbStatus = newStatus === 'declined' ? 'cancelled' : newStatus;
     try {
-      const { data, error } = await supabase
-        .from('interview_slots')
-        .update({ status: dbStatus })
-        .eq('id', slotId)
-        .select('*, client:clients(*)');
+      const res = await fetch('/api/admin/slot-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slotId, status: dbStatus }),
+      });
+      const json = await res.json();
 
-      if (error) {
-        console.error('Error updating slot status:', error);
-        showToast(`Failed to update status: ${error.message}`);
+      if (!res.ok || !json.success) {
+        console.error('Error updating slot status:', json.error);
+        showToast(`Failed to update status: ${json.error || 'Unknown error'}`);
         return;
       }
 
-      const updated = data && data[0] ? data[0] : null;
+      const updated = json.slot || null;
 
       setSlots((prev) =>
         prev.map((s) => (s.id === slotId ? (updated ? { ...s, ...updated } : { ...s, status: dbStatus }) : s))
       );
       broadcastSync('SLOT_UPDATED', { slotId, status: dbStatus });
-      showToast(dbStatus === 'cancelled' ? 'Slot declined' : `Slot status updated to ${dbStatus}`);
+      showToast(
+        dbStatus === 'cancelled'
+          ? 'Slot declined'
+          : dbStatus === 'requested'
+          ? 'Slot moved to Pending (unapproved)'
+          : `Slot status updated to ${dbStatus}`
+      );
     } catch (err: unknown) {
       console.error('Network error setting slot status:', err);
       showToast('Error updating slot status in database.');
@@ -1562,14 +1569,14 @@ export default function MobileAdminCommandCenter() {
                 )}
               </div>
 
-              {/* Status Filter Tabs: Pending (default), Approved, Declined, All */}
+              {/* Status Filter Tabs: All (default), Pending, Approved, Declined */}
               <div className="grid grid-cols-4 gap-1.5 bg-black border border-zinc-800 p-1 rounded-xl">
                 {(
                   [
+                    { key: 'all', label: 'All', count: slots.length },
                     { key: 'pending', label: 'Pending', count: pendingInterviewsCount },
                     { key: 'approved', label: 'Approved', count: approvedInterviewsCount },
                     { key: 'declined', label: 'Declined', count: declinedInterviewsCount },
-                    { key: 'all', label: 'All', count: slots.length },
                   ] as const
                 ).map(({ key, label, count }) => {
                   const active = interviewStatusTab === key;
@@ -1728,27 +1735,66 @@ export default function MobileAdminCommandCenter() {
                             )}
                           </div>
 
-                          {/* Right: Clean Approve & Decline Actions */}
-                          <div className="flex items-center gap-1.5">
-                            {!isApproved && (
-                              <button
-                                type="button"
-                                onClick={() => handleSetSlotStatus(slot.id, 'approved')}
-                                className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-emerald-500 hover:bg-emerald-400 text-black inline-flex items-center gap-1 transition-colors cursor-pointer"
-                              >
-                                <Check className="w-3 h-3 stroke-[3]" />
-                                <span>Approve</span>
-                              </button>
-                            )}
-                            {!isDeclined && (
-                              <button
-                                type="button"
-                                onClick={() => handleSetSlotStatus(slot.id, 'declined')}
-                                className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 inline-flex items-center gap-1 transition-colors cursor-pointer"
-                              >
-                                <X className="w-3 h-3 stroke-[2.5]" />
-                                <span>Decline</span>
-                              </button>
+                          {/* Right: Clean Approve / Unapprove / Move to Pending / Decline Actions */}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {isApproved ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetSlotStatus(slot.id, 'requested')}
+                                  title="Revert to Pending and unblock this slot"
+                                  className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <RefreshCw className="w-3 h-3" />
+                                  <span>Unapprove</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetSlotStatus(slot.id, 'declined')}
+                                  className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <X className="w-3 h-3 stroke-[2.5]" />
+                                  <span>Decline</span>
+                                </button>
+                              </>
+                            ) : isDeclined ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetSlotStatus(slot.id, 'approved')}
+                                  className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-emerald-500 hover:bg-emerald-400 text-black inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <Check className="w-3 h-3 stroke-[3]" />
+                                  <span>Approve</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetSlotStatus(slot.id, 'requested')}
+                                  className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-700 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <RefreshCw className="w-3 h-3" />
+                                  <span>Move to Pending</span>
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetSlotStatus(slot.id, 'approved')}
+                                  className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-emerald-500 hover:bg-emerald-400 text-black inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <Check className="w-3 h-3 stroke-[3]" />
+                                  <span>Approve</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetSlotStatus(slot.id, 'declined')}
+                                  className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <X className="w-3 h-3 stroke-[2.5]" />
+                                  <span>Decline</span>
+                                </button>
+                              </>
                             )}
                           </div>
                         </div>

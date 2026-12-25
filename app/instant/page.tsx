@@ -253,12 +253,12 @@ export default function InstantEmergencyBookingPage() {
       } else {
         const uploadErr =
           uploadSettled.status === 'rejected'
-            ? uploadSettled.reason
+            ? (uploadSettled.reason instanceof Error ? uploadSettled.reason.message : String(uploadSettled.reason))
             : uploadSettled.value?.error || 'Upload failed';
         console.error('❌ Screenshot upload error:', uploadErr);
         setScreenshotPath(null);
-        setUploadError('Screenshot upload failed — please retry');
-        setErrorMessage('Screenshot upload failed — please retry');
+        setUploadError(`Screenshot upload failed: ${uploadErr}`);
+        setErrorMessage(`Screenshot upload failed: ${uploadErr}`);
       }
 
       // 2. Handle AI Scan Result
