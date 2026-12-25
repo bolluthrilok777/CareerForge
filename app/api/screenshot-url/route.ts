@@ -1,12 +1,11 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 
 const BUCKET_NAME = 'interview-screenshots';
 
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   try {
-    const { searchParams } = new URL(request.url);
-    const path = searchParams.get('path')?.trim();
+    const path = request.nextUrl.searchParams.get('path')?.trim();
 
     if (!path) {
       return NextResponse.json({ success: false, error: 'Missing path parameter' }, { status: 400 });
@@ -33,7 +32,16 @@ export async function GET(request: Request) {
     }
 
     return NextResponse.json({ success: true, url: data.signedUrl });
-  } catch (err) {
+  } catch (err: unknown) {
+    if (
+      typeof err === 'object' &&
+      err !== null &&
+      'digest' in err &&
+      typeof (err as { digest?: unknown }).digest === 'string' &&
+      (err as { digest: string }).digest.startsWith('NEXT_')
+    ) {
+      throw err;
+    }
     console.error('❌ Error in /api/screenshot-url:', err);
     return NextResponse.json(
       { success: false, error: err instanceof Error ? err.message : 'Unknown error' },
