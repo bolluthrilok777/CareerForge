@@ -161,37 +161,35 @@ export default function CandidatePortal() {
     }
   }, []);
 
-  // Fetch live client details & slots from Supabase
+  // Fetch live client details & slots from server API (cache: 'no-store' so Admin toggles sync immediately)
   const loadPortalData = async () => {
     try {
+      const qs = currentClient?.id ? `?clientId=${encodeURIComponent(currentClient.id)}` : '';
+      const res = await fetch(`/api/candidate/slots${qs}`, { cache: 'no-store' });
+      const json = await res.json().catch(() => null);
+
+      if (res.ok && json?.success) {
+        if (Array.isArray(json.slots)) {
+          setAllSlots(json.slots);
+        }
+        if (json.client) {
+          setCurrentClient((prev) => ({
+            ...prev,
+            ...json.client,
+            profiles_status: json.client.naukri_status || json.client.profiles_status || 'in_progress',
+          }));
+          localStorage.setItem('cf_current_client', JSON.stringify(json.client));
+        }
+        return;
+      }
+
       const { data: slotsData, error: slotsErr } = await supabase
         .from('interview_slots')
         .select('*, client:clients(*)')
         .order('scheduled_date', { ascending: true });
 
-      if (slotsErr) {
-        console.error('Error loading slots:', slotsErr.message);
-      } else if (slotsData) {
+      if (!slotsErr && slotsData) {
         setAllSlots(slotsData);
-      }
-
-      if (currentClient?.id) {
-        const { data: clientData, error: clientErr } = await supabase
-          .from('clients')
-          .select('*')
-          .eq('id', currentClient.id)
-          .single();
-
-        if (clientErr) {
-          console.error('Error refreshing client:', clientErr.message);
-        } else if (clientData) {
-          setCurrentClient((prev) => ({
-            ...prev,
-            ...clientData,
-            profiles_status: clientData.naukri_status || clientData.profiles_status || 'in_progress',
-          }));
-          localStorage.setItem('cf_current_client', JSON.stringify(clientData));
-        }
       }
     } catch (err) {
       console.error('Network error loading portal data:', err);
@@ -456,6 +454,11 @@ export default function CandidatePortal() {
 
       // 1. Handle Upload Result
       if (uploadSettled.status === 'fulfilled' && uploadSettled.value?.success && uploadSettled.value?.screenshot_path) {
+        console.log('[T-Spark Upload]', {
+          storage: uploadSettled.value.storage,
+          screenshot_path: uploadSettled.value.screenshot_path,
+          driveError: uploadSettled.value.driveError,
+        });
         setScreenshotPath(uploadSettled.value.screenshot_path);
         setUploadError(null);
       } else {
@@ -643,16 +646,18 @@ export default function CandidatePortal() {
     };
 
     try {
-      const { data, error } = await supabase
-        .from('interview_slots')
-        .insert([newSlotPayload])
-        .select('*, client:clients(*)');
+      const res = await fetch('/api/candidate/create-slot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newSlotPayload),
+      });
+      const json = await res.json().catch(() => ({}));
 
-      if (error || !data || !data[0]) {
-        throw new Error(error?.message || 'Failed to submit slot request.');
+      if (!res.ok || !json?.success || !json?.slot) {
+        throw new Error(json?.error || 'Failed to submit slot request.');
       }
 
-      const createdSlot: DatabaseInterviewSlot = data[0];
+      const createdSlot: DatabaseInterviewSlot = json.slot;
 
       setAllSlots((prev) => [createdSlot, ...prev]);
 

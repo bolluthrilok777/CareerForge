@@ -53,6 +53,8 @@ export async function POST(request: Request) {
           body: JSON.stringify({
             secret,
             filename,
+            fileName: filename,
+            name: filename,
             mimeType,
             base64,
             data: base64,

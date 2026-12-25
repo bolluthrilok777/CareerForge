@@ -248,6 +248,11 @@ export default function InstantEmergencyBookingPage() {
 
       // 1. Handle Upload Result
       if (uploadSettled.status === 'fulfilled' && uploadSettled.value?.success && uploadSettled.value?.screenshot_path) {
+        console.log('[T-Spark Upload]', {
+          storage: uploadSettled.value.storage,
+          screenshot_path: uploadSettled.value.screenshot_path,
+          driveError: uploadSettled.value.driveError,
+        });
         setScreenshotPath(uploadSettled.value.screenshot_path);
         setUploadError(null);
       } else {
@@ -443,16 +448,18 @@ export default function InstantEmergencyBookingPage() {
         screenshot_verified: screenshotVerified,
       };
 
-      const { data: insertedSlots, error: slotError } = await supabase
-        .from('interview_slots')
-        .insert([newSlotPayload])
-        .select('*, client:clients(*)');
+      const res = await fetch('/api/candidate/create-slot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newSlotPayload),
+      });
+      const json = await res.json().catch(() => ({}));
 
-      if (slotError || !insertedSlots || !insertedSlots[0]) {
-        throw new Error(slotError?.message || 'Failed to reserve interview slot in database.');
+      if (!res.ok || !json?.success || !json?.slot) {
+        throw new Error(json?.error || 'Failed to reserve interview slot in database.');
       }
 
-      const createdSlot: DatabaseInterviewSlot = insertedSlots[0];
+      const createdSlot: DatabaseInterviewSlot = json.slot;
 
       setExistingSlots((prev) => [createdSlot, ...prev]);
       broadcastSync('SLOT_CREATED', createdSlot);
