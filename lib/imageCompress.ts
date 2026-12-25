@@ -1,21 +1,36 @@
 /**
- * Compresses an image File in the browser using <canvas> (max width 1280px, JPEG quality 0.75).
+ * Compresses an image File in the browser using <canvas> (max width 1024px, JPEG quality 0.7).
+ * Includes a strict 3-second timeout fallback to the raw file so compression never hangs.
  */
 export async function compressScreenshotFile(
   file: File,
-  maxWidth = 1280,
-  quality = 0.75
+  maxWidth = 1024,
+  quality = 0.7
 ): Promise<File> {
   if (typeof window === 'undefined' || !file.type.startsWith('image/')) {
     return file;
   }
 
   return new Promise((resolve) => {
-    const img = new Image();
+    let settled = false;
     const objectUrl = URL.createObjectURL(file);
 
-    img.onload = () => {
+    const finish = (result: File) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
       URL.revokeObjectURL(objectUrl);
+      resolve(result);
+    };
+
+    const timeoutId = setTimeout(() => {
+      console.warn('⚠️ Image compression timed out after 3s, using raw file');
+      finish(file);
+    }, 3000);
+
+    const img = new Image();
+
+    img.onload = () => {
       try {
         let width = img.naturalWidth || img.width;
         let height = img.naturalHeight || img.height;
@@ -31,7 +46,7 @@ export async function compressScreenshotFile(
         const ctx = canvas.getContext('2d');
 
         if (!ctx) {
-          resolve(file);
+          finish(file);
           return;
         }
 
@@ -39,7 +54,7 @@ export async function compressScreenshotFile(
         canvas.toBlob(
           (blob) => {
             if (!blob) {
-              resolve(file);
+              finish(file);
               return;
             }
             const baseName = file.name.replace(/\.[^.]+$/, '') || 'screenshot';
@@ -47,21 +62,17 @@ export async function compressScreenshotFile(
               type: 'image/jpeg',
               lastModified: Date.now(),
             });
-            resolve(compressed);
+            finish(compressed);
           },
           'image/jpeg',
           quality
         );
       } catch {
-        resolve(file);
+        finish(file);
       }
     };
 
-    img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      resolve(file);
-    };
-
+    img.onerror = () => finish(file);
     img.src = objectUrl;
   });
 }

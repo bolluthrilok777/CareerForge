@@ -374,7 +374,7 @@ export default function CandidatePortal() {
     });
   };
 
-  // Smart AI Screenshot Scanner (Compresses client-side -> uploads to Storage -> Gemini Vision / OCR)
+  // Smart AI Screenshot Scanner (Compress <500ms -> Upload + Gemini Scan in PARALLEL, hard cap 10s)
   const handleDropInvite = async (file: File) => {
     if (!file || !file.type.startsWith('image/')) {
       showToast('Please select an image file (PNG, JPG, or WEBP).');
@@ -386,28 +386,62 @@ export default function CandidatePortal() {
     setIsScanningInvite(true);
     setInviteVerified(false);
     setScreenshotVerified(false);
+    setScreenshotPath(null);
     setScreenshotStepUnlocked(false);
-    setScanStatusText('Compressing & scanning screenshot... ⚡');
+    setScanStatusText('Uploading & scanning screenshot... ⚡');
 
     try {
-      const compressedFile = await compressScreenshotFile(file, 1280, 0.75);
-      const formData = new FormData();
-      formData.append('file', compressedFile, compressedFile.name);
+      const compressedFile = await compressScreenshotFile(file, 1024, 0.7);
 
-      const res = await fetch('/api/scan-screenshot', {
-        method: 'POST',
-        body: formData,
-      });
+      const uploadForm = new FormData();
+      uploadForm.append('file', compressedFile, compressedFile.name);
+      const scanForm = new FormData();
+      scanForm.append('file', compressedFile, compressedFile.name);
 
-      const json = await res.json().catch(() => ({}));
-      setScreenshotPath(json.screenshot_path || null);
+      const uploadController = new AbortController();
+      const uploadTimeout = setTimeout(() => uploadController.abort(), 10000);
+      const scanController = new AbortController();
+      const scanTimeout = setTimeout(() => scanController.abort(), 10000);
 
-      const formattedTime = json.time ? format24hToSlotTime(String(json.time)) : null;
+      const [uploadSettled, scanSettled] = await Promise.allSettled([
+        fetch('/api/upload-screenshot', {
+          method: 'POST',
+          body: uploadForm,
+          signal: uploadController.signal,
+        })
+          .then((r) => r.json())
+          .finally(() => clearTimeout(uploadTimeout)),
+        fetch('/api/scan-screenshot', {
+          method: 'POST',
+          body: scanForm,
+          signal: scanController.signal,
+        })
+          .then((r) => r.json())
+          .finally(() => clearTimeout(scanTimeout)),
+      ]);
 
-      if (json.success && json.detected) {
+      // 1. Handle Upload Result
+      let uploadedPath: string | null = null;
+      if (uploadSettled.status === 'fulfilled' && uploadSettled.value?.success && uploadSettled.value?.screenshot_path) {
+        uploadedPath = uploadSettled.value.screenshot_path;
+        setScreenshotPath(uploadedPath);
+      } else {
+        const uploadErr =
+          uploadSettled.status === 'rejected'
+            ? uploadSettled.reason
+            : uploadSettled.value?.error || 'Upload failed';
+        console.error('❌ Screenshot upload error:', uploadErr);
+        showToast('Warning: Screenshot storage upload failed, please try again.');
+      }
+
+      // 2. Handle AI Scan Result
+      const scanJson = scanSettled.status === 'fulfilled' ? scanSettled.value : null;
+      const formattedTime = scanJson?.time ? format24hToSlotTime(String(scanJson.time)) : null;
+
+      if (scanJson?.success && scanJson?.detected) {
         setInviteVerified(true);
         setScreenshotVerified(true);
-        setScannedDate(json.date || null);
+        setScannedDate(scanJson.date || null);
         setScannedTime(formattedTime || null);
         setOcrData({
           uploaded_at: new Date().toISOString(),
@@ -416,18 +450,18 @@ export default function CandidatePortal() {
 
         setSlotForm((prev) => ({
           ...prev,
-          company_name: json.company_name || prev.company_name,
-          round_type: json.round_type || prev.round_type,
-          scheduled_date: json.date || prev.scheduled_date,
+          company_name: scanJson.company_name || prev.company_name,
+          round_type: scanJson.round_type || prev.round_type,
+          scheduled_date: scanJson.date || prev.scheduled_date,
           scheduled_time: formattedTime || prev.scheduled_time,
         }));
 
         if (
-          json.round_type &&
-          !['Technical Coding L1', 'System Design L2', 'Screening Round', 'Hiring Manager L3', 'HR Discussion'].includes(json.round_type)
+          scanJson.round_type &&
+          !['Technical Coding L1', 'System Design L2', 'Screening Round', 'Hiring Manager L3', 'HR Discussion'].includes(scanJson.round_type)
         ) {
           setIsCustomRound(true);
-          setCustomRoundText(json.round_type);
+          setCustomRoundText(scanJson.round_type);
         }
 
         showToast('Auto-scanned interview details from screenshot!');
@@ -437,7 +471,7 @@ export default function CandidatePortal() {
         setScannedDate(null);
         setScannedTime(null);
         setOcrData(null);
-        showToast("Screenshot attached — please confirm or select details below.");
+        showToast("Screenshot attached — please fill or confirm details below.");
       }
     } catch (err) {
       console.error('Scan error:', err);
@@ -1250,7 +1284,7 @@ export default function CandidatePortal() {
                     <div className="flex items-start gap-2 text-xs font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-2 rounded-xl">
                       <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                       <span>
-                        Couldn&apos;t auto-read details from this screenshot—your screenshot is attached for Admin verification. Please select/enter the details below.
+                        Couldn&apos;t auto-read details — screenshot attached for Admin review, please fill manually.
                       </span>
                     </div>
                   )}
