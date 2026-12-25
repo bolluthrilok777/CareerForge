@@ -20,6 +20,11 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+h1, h2, h3, .font-heading {
+  font-family: var(--font-heading), var(--font-sans), -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: -0.02em;
+}
+
 /* Pure sleek dark cards */
 .dark-card {
   background-color: #121214;

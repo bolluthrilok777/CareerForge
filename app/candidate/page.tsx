@@ -74,6 +74,7 @@ export default function CandidatePortal() {
 
   // Slots State
   const [allSlots, setAllSlots] = useState<DatabaseInterviewSlot[]>([]);
+  const [activeScheduleTab, setActiveScheduleTab] = useState<'mine' | 'cohort'>('mine');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Modal State
@@ -816,15 +817,63 @@ export default function CandidatePortal() {
         getSlotTimestampMs(a.scheduled_date, a.scheduled_time, a.created_at)
       );
     });
-  const liveConfirmedSlots = [...allSlots]
-    .filter((s) => s.status === 'approved')
+  const cohortSlots = [...allSlots]
+    .filter((s) => s.status !== 'declined' && s.status !== 'cancelled')
     .sort(
       (a, b) =>
         getSlotTimestampMs(b.scheduled_date, b.scheduled_time, b.created_at) -
         getSlotTimestampMs(a.scheduled_date, a.scheduled_time, a.created_at)
     );
+
+  const getInitials = (name?: string | null) => {
+    const parts = (name || 'C').trim().split(/\s+/);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase();
+  };
+
+  const formatDayHeading = (dateStr: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+    const d = new Date(`${dateStr}T12:00:00`);
+    const formatted = d.toLocaleDateString('en-US', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+    if (todayStr && dateStr === todayStr) {
+      return `Today · ${d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' })}`;
+    }
+    return formatted;
+  };
+
+  const groupSlotsByDateDesc = (list: DatabaseInterviewSlot[]) => {
+    const grouped: Record<string, DatabaseInterviewSlot[]> = {};
+    list.forEach((slot) => {
+      const key = slot.scheduled_date || 'Unscheduled';
+      if (!grouped[key]) grouped[key] = [];
+      grouped[key].push(slot);
+    });
+    return Object.entries(grouped)
+      .sort(([dateA], [dateB]) => dateB.localeCompare(dateA))
+      .map(([dateStr, daySlots]) => {
+        const approved = daySlots
+          .filter((s) => s.status === 'approved')
+          .sort((a, b) => parseTimeToMinutes(a.scheduled_time) - parseTimeToMinutes(b.scheduled_time));
+        const unapproved = daySlots
+          .filter((s) => s.status !== 'approved')
+          .sort((a, b) => parseTimeToMinutes(a.scheduled_time) - parseTimeToMinutes(b.scheduled_time));
+        return {
+          dateStr,
+          approved,
+          unapproved,
+          orderedSlots: [...approved, ...unapproved],
+        };
+      });
+  };
   const { upcomingDates, todayStr } = useLiveUpcomingDates();
-  const confirmedSlotsOnDate = liveConfirmedSlots.filter((s) => s.scheduled_date === slotForm.scheduled_date);
+  const confirmedSlotsOnDate = cohortSlots.filter(
+    (s) => s.status === 'approved' && s.scheduled_date === slotForm.scheduled_date
+  );
 
   useEffect(() => {
     if (todayStr) {
@@ -924,398 +973,522 @@ export default function CandidatePortal() {
       )}
 
       {/* Main Container */}
-      <div className="max-w-md md:max-w-3xl lg:max-w-5xl mx-auto px-4 sm:px-6 space-y-5">
-        {/* Top Header Row */}
-        <header className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-zinc-800">
-          <div>
-            <span className="text-xs font-bold text-zinc-400 block">T-Spark Candidate Profile</span>
-            <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
-              {currentClient.full_name}
-            </h1>
+      <div className="max-w-md md:max-w-3xl lg:max-w-6xl mx-auto px-4 sm:px-6 space-y-5">
+        {/* Top Brand Bar */}
+        <header className="flex items-center justify-between gap-3 pb-3.5 border-b border-zinc-800/80">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center">
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            </div>
+            <div>
+              <span className="text-[11px] font-semibold text-zinc-400 block leading-none">
+                T-Spark
+              </span>
+              <h1 className="font-heading text-base sm:text-lg font-extrabold text-white tracking-tight mt-0.5">
+                Candidate Workspace
+              </h1>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              Active Sprint
-            </span>
-            <button
-              onClick={handleLogout}
-              title="Sign out"
-              className="p-2.5 text-zinc-400 hover:text-white hover:bg-zinc-900 rounded-xl transition-colors border border-zinc-800 cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            onClick={handleLogout}
+            title="Sign out"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-zinc-400 hover:text-white bg-zinc-950 hover:bg-zinc-900 rounded-xl transition-colors border border-zinc-800 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Sign Out</span>
+          </button>
         </header>
 
         {/* Responsive 2-column grid on Desktop, stacked on Mobile */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Left Column: Profile, Deliverables, Primary CTA */}
+          {/* Left Column: VIP Profile Card, Deliverables, Primary CTA */}
           <div className="lg:col-span-5 space-y-4">
-            {/* Candidate Detail Strip with Edit Button */}
-        <div className="bg-[#111113] border border-zinc-800 rounded-2xl p-3.5 space-y-2 text-xs">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <strong className="text-white font-extrabold block text-sm">{currentClient.tech_stack}</strong>
-              <div className="mt-0.5 text-zinc-400 text-[11px] font-mono">
-                <span>Current CTC: <strong className="text-white font-bold">{currentClient.current_ctc_lpa || '18.0'} LPA</strong></span>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleOpenEditProfile}
-              className="px-2.5 py-1 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white rounded-lg border border-zinc-800 text-[11px] font-bold flex items-center gap-1 transition-colors shrink-0 cursor-pointer"
-            >
-              <Edit3 className="w-3 h-3 text-zinc-400" />
-              <span>Edit Profile</span>
-            </button>
-          </div>
-          <div className="flex items-center justify-between pt-1.5 border-t border-zinc-800/80 text-[11px] text-zinc-400 font-mono">
-            <span>WhatsApp: {currentClient.whatsapp_number}</span>
-            <span className="text-emerald-400 font-bold">Verified Candidate</span>
-          </div>
-        </div>
-
-        {/* ======================================================== */}
-        {/* TWO DELIVERABLES CARDS: BOLD TITLES & STATUS AS HEROES    */}
-        {/* NO NOISE, NO JARGON                                      */}
-        {/* ======================================================== */}
-        <div className="grid grid-cols-2 gap-3">
-          {/* Card 1: Master Resume */}
-          <div className="bg-[#111113] border border-zinc-800 rounded-2xl p-4 flex flex-col justify-between">
-            <div className="flex items-center justify-between gap-1">
-              <h2 className="text-base font-extrabold text-white tracking-tight">
-                Master Resume
-              </h2>
-              {currentClient.resume_url ? (
-                <a
-                  href={currentClient.resume_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Download Resume PDF"
-                  className="p-1.5 text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-lg transition-colors shrink-0"
-                >
-                  <Download className="w-4 h-4" />
-                </a>
-              ) : (
-                <span className="p-1.5 text-zinc-600 cursor-not-allowed shrink-0">
-                  <Download className="w-4 h-4" />
-                </span>
-              )}
-            </div>
-
-            {/* Main Status Hero */}
-            <div className="mt-4">
-              {currentClient.resume_url ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30">
-                  <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3]" />
-                  ATS Verified
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold text-amber-400 bg-amber-500/10 border border-amber-500/30">
-                  <Clock className="w-3.5 h-3.5 text-amber-400 stroke-[2.5]" />
-                  In Progress
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Card 2: Job Profiles */}
-          <div className="bg-[#111113] border border-zinc-800 rounded-2xl p-4 flex flex-col justify-between">
-            <div>
-              <h2 className="text-base font-extrabold text-white tracking-tight">
-                Job Profiles
-              </h2>
-              <span className="text-[11px] text-zinc-400 font-medium block mt-0.5">
-                Naukri & LinkedIn
-              </span>
-            </div>
-
-            {/* Main Status Hero */}
-            <div className="mt-4">
-              {profilesStatus === 'Optimized' ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30">
-                  <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3]" />
-                  Optimized
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold text-amber-400 bg-amber-500/10 border border-amber-500/30">
-                  <Clock className="w-3.5 h-3.5 text-amber-400 stroke-[2.5]" />
-                  In Progress
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* ======================================================== */}
-        {/* PRIMARY CTA: REQUEST AN INTERVIEW SLOT (CLEAN BOLD HERO) */}
-        {/* ======================================================== */}
-        <div>
-          <button
-            type="button"
-            onClick={() => setIsRequestModalOpen(true)}
-            className="w-full bg-white hover:bg-zinc-200 text-black rounded-2xl p-4 sm:p-4.5 flex items-center justify-between shadow-lg active:scale-[0.99] transition-all cursor-pointer"
-          >
-            <div className="flex items-center gap-3.5 text-left">
-              <div className="w-10 h-10 rounded-xl bg-black text-white flex items-center justify-center shrink-0 font-bold">
-                <Calendar className="w-5 h-5" />
-              </div>
-              <div>
-                <strong className="block text-sm sm:text-base font-extrabold text-black">
-                  Request an Interview Slot
-                </strong>
-                <span className="block text-xs text-zinc-600 mt-0.5 font-medium">
-                  Got an interview invite? Schedule 1-on-1 mentor prep.
-                </span>
-              </div>
-            </div>
-            <div className="w-8 h-8 rounded-full bg-zinc-100 flex items-center justify-center text-black shrink-0">
-              <ChevronRight className="w-5 h-5" />
-            </div>
-          </button>
-          </div>
-          </div>
-
-          {/* Right Column: My Scheduled Sessions */}
-          <section className="lg:col-span-7 space-y-2">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-sm font-extrabold text-white">
-              My Scheduled Interviews ({mySlots.length})
-            </h2>
-          </div>
-
-          <div className="bg-[#111113] border border-zinc-800 rounded-2xl p-4">
-            {mySlots.length === 0 ? (
-              <div className="text-center py-6 text-xs text-zinc-400 space-y-1.5">
-                <p>No interview prep sessions booked yet.</p>
+            {/* Sleek VIP Executive Profile Card (No Current CTC) */}
+            <div className="bg-[#111113] border border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-500/20 to-zinc-800 border border-emerald-500/30 flex items-center justify-center text-sm font-heading font-extrabold text-emerald-300 shrink-0">
+                    {getInitials(currentClient.full_name)}
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="font-heading text-base sm:text-lg font-extrabold text-white tracking-tight truncate">
+                      {currentClient.full_name}
+                    </h2>
+                    <span className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                      Active Member
+                    </span>
+                  </div>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setIsRequestModalOpen(true)}
-                  className="font-extrabold text-white underline"
+                  onClick={handleOpenEditProfile}
+                  className="px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white rounded-xl border border-zinc-800 text-[11px] font-semibold flex items-center gap-1 transition-colors shrink-0 cursor-pointer"
                 >
-                  Request an interview slot
+                  <Edit3 className="w-3 h-3 text-zinc-400" />
+                  <span>Edit</span>
                 </button>
               </div>
-            ) : (
-              <div className="divide-y divide-zinc-800">
-                {mySlots.map((slot) => {
-                  const isApproved = slot.status === 'approved';
-                  const isConfirmingDelete = confirmDeleteSlotId === slot.id;
 
-                  return (
-                    <div key={slot.id} className="py-3.5 first:pt-0 last:pb-0 space-y-2.5">
-                      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <strong className="text-sm font-extrabold text-white">
-                              {slot.company_name}
-                            </strong>
-                            <span className="text-xs text-zinc-400 font-medium">
-                              • {slot.round_type}
-                            </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-3 border-t border-zinc-800/80 text-xs">
+                <div className="bg-black/50 border border-zinc-800/80 rounded-xl px-3 py-2.5">
+                  <span className="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Target Stack / Role
+                  </span>
+                  <strong className="block text-xs font-semibold text-white mt-0.5 truncate">
+                    {currentClient.tech_stack || 'Software Engineering'}
+                  </strong>
+                </div>
+                <div className="bg-black/50 border border-zinc-800/80 rounded-xl px-3 py-2.5">
+                  <span className="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                    WhatsApp
+                  </span>
+                  <strong className="block text-xs font-mono tabular-nums font-semibold text-zinc-200 mt-0.5 truncate">
+                    {currentClient.whatsapp_number}
+                  </strong>
+                </div>
+              </div>
+            </div>
+
+            {/* Deliverables Cards */}
+            <div className="grid grid-cols-2 gap-3">
+              {/* Card 1: Master Resume */}
+              <div className="bg-[#111113] border border-zinc-800 rounded-2xl p-4 flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-1">
+                  <h2 className="font-heading text-sm sm:text-base font-extrabold text-white tracking-tight">
+                    Master Resume
+                  </h2>
+                  {currentClient.resume_url ? (
+                    <a
+                      href={currentClient.resume_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Download Resume PDF"
+                      className="p-1.5 text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-lg transition-colors shrink-0"
+                    >
+                      <Download className="w-4 h-4" />
+                    </a>
+                  ) : (
+                    <span className="p-1.5 text-zinc-600 cursor-not-allowed shrink-0">
+                      <Download className="w-4 h-4" />
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-4">
+                  {currentClient.resume_url ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30">
+                      <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3]" />
+                      ATS Verified
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold text-amber-400 bg-amber-500/10 border border-amber-500/30">
+                      <Clock className="w-3.5 h-3.5 text-amber-400 stroke-[2.5]" />
+                      In Progress
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Card 2: Job Profiles */}
+              <div className="bg-[#111113] border border-zinc-800 rounded-2xl p-4 flex flex-col justify-between">
+                <div>
+                  <h2 className="font-heading text-sm sm:text-base font-extrabold text-white tracking-tight">
+                    Job Profiles
+                  </h2>
+                  <span className="text-[11px] text-zinc-400 font-medium block mt-0.5">
+                    Naukri & LinkedIn
+                  </span>
+                </div>
+
+                <div className="mt-4">
+                  {profilesStatus === 'Optimized' ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30">
+                      <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3]" />
+                      Optimized
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold text-amber-400 bg-amber-500/10 border border-amber-500/30">
+                      <Clock className="w-3.5 h-3.5 text-amber-400 stroke-[2.5]" />
+                      In Progress
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Primary CTA: Request an Interview Slot */}
+            <button
+              type="button"
+              onClick={() => setIsRequestModalOpen(true)}
+              className="w-full bg-white hover:bg-zinc-200 text-black rounded-2xl p-4 flex items-center justify-between shadow-lg active:scale-[0.99] transition-all cursor-pointer"
+            >
+              <div className="flex items-center gap-3.5 text-left">
+                <div className="w-10 h-10 rounded-xl bg-black text-white flex items-center justify-center shrink-0">
+                  <Calendar className="w-5 h-5" />
+                </div>
+                <div>
+                  <strong className="font-heading block text-sm sm:text-base font-extrabold text-black tracking-tight">
+                    Request an Interview Slot
+                  </strong>
+                  <span className="block text-xs text-zinc-600 mt-0.5 font-medium">
+                    Upload invite screenshot & lock 1-on-1 mentor prep.
+                  </span>
+                </div>
+              </div>
+              <div className="w-8 h-8 rounded-full bg-zinc-100 flex items-center justify-center text-black shrink-0">
+                <ChevronRight className="w-5 h-5" />
+              </div>
+            </button>
+          </div>
+
+          {/* Right Column: Two Side-by-Side Clickable Boxes + Date-Grouped Container */}
+          <section className="lg:col-span-7 space-y-4">
+            {/* Side-by-Side Clickable Boxes */}
+            <div className="grid grid-cols-2 gap-3 sm:gap-4">
+              <button
+                type="button"
+                onClick={() => setActiveScheduleTab('mine')}
+                className={`text-left rounded-2xl p-3.5 sm:p-4 border transition-all cursor-pointer ${
+                  activeScheduleTab === 'mine'
+                    ? 'bg-zinc-900/90 border-white/70 ring-1 ring-white/20 shadow-lg'
+                    : 'bg-[#111113] border-zinc-800 hover:border-zinc-700 opacity-75 hover:opacity-100'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    My Bookings
+                  </span>
+                  <span
+                    className={`tabular-nums text-xs font-extrabold px-2 py-0.5 rounded-full ${
+                      activeScheduleTab === 'mine'
+                        ? 'bg-white text-black'
+                        : 'bg-zinc-800 text-zinc-300'
+                    }`}
+                  >
+                    {mySlots.length}
+                  </span>
+                </div>
+                <strong className="font-heading block text-sm sm:text-base font-extrabold text-white tracking-tight mt-1.5">
+                  My Scheduled Interviews
+                </strong>
+                <span className="block text-[11px] text-zinc-400 mt-0.5">
+                  Your bookings & status
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveScheduleTab('cohort')}
+                className={`text-left rounded-2xl p-3.5 sm:p-4 border transition-all cursor-pointer ${
+                  activeScheduleTab === 'cohort'
+                    ? 'bg-zinc-900/90 border-white/70 ring-1 ring-white/20 shadow-lg'
+                    : 'bg-[#111113] border-zinc-800 hover:border-zinc-700 opacity-75 hover:opacity-100'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    All Bookings
+                  </span>
+                  <span
+                    className={`tabular-nums text-xs font-extrabold px-2 py-0.5 rounded-full ${
+                      activeScheduleTab === 'cohort'
+                        ? 'bg-white text-black'
+                        : 'bg-zinc-800 text-zinc-300'
+                    }`}
+                  >
+                    {cohortSlots.length}
+                  </span>
+                </div>
+                <strong className="font-heading block text-sm sm:text-base font-extrabold text-white tracking-tight mt-1.5">
+                  Cohort Schedule
+                </strong>
+                <span className="block text-[11px] text-zinc-400 mt-0.5">
+                  Live cohort slots
+                </span>
+              </button>
+            </div>
+
+            {/* Active Tab: Date-Grouped Interview Containers (Recent Date -> Old) */}
+            {activeScheduleTab === 'mine' ? (
+              mySlots.length === 0 ? (
+                <div className="bg-[#111113] border border-zinc-800 rounded-2xl p-8 text-center space-y-2">
+                  <Calendar className="w-7 h-7 text-zinc-600 mx-auto" />
+                  <p className="text-sm font-heading font-bold text-white">
+                    No scheduled interviews yet
+                  </p>
+                  <p className="text-xs text-zinc-400">
+                    Upload an interview invite screenshot to book your 1-on-1 mentor session.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setIsRequestModalOpen(true)}
+                    className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white text-black text-xs font-extrabold cursor-pointer"
+                  >
+                    <span>Request an Interview Slot</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3.5">
+                  {groupSlotsByDateDesc(mySlots).map(({ dateStr, approved, unapproved, orderedSlots }) => {
+                    const pendingCount = unapproved.filter((s) => s.status !== 'declined' && s.status !== 'cancelled').length;
+                    const declinedCount = unapproved.length - pendingCount;
+                    return (
+                      <div key={dateStr} className="bg-[#111113] border border-zinc-800 rounded-2xl overflow-hidden">
+                        {/* Day Header Bar */}
+                        <div className="px-4 py-3 bg-zinc-950/80 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Calendar className="w-3.5 h-3.5 text-zinc-400" />
+                            <h3 className="font-heading text-xs sm:text-sm font-bold text-white tracking-tight tabular-nums">
+                              {formatDayHeading(dateStr)}
+                            </h3>
                           </div>
-
-                          <div className="flex items-center gap-2 mt-1.5 text-xs text-zinc-300 font-mono flex-wrap">
-                            <div className="flex items-center gap-1">
-                              <Calendar className="w-3.5 h-3.5 text-zinc-500" />
-                              <span>{slot.scheduled_date}</span>
-                            </div>
-                            <span className="text-zinc-600">•</span>
-                            <strong className="text-white">{slot.scheduled_time}</strong>
-                          </div>
-
-                          {/* Verification Status (Single source of truth: screenshot_verified + screenshot_path) */}
-                          <div className="mt-2 flex items-center gap-1.5 flex-wrap">
-                            {slot.screenshot_verified ? (
-                              <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full font-bold border border-emerald-500/30 flex items-center gap-1">
-                                <CheckCircle2 className="w-3 h-3" />
-                                <span>Verified</span>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {approved.length > 0 && (
+                              <span className="tabular-nums text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                                {approved.length} Approved
                               </span>
-                            ) : slot.screenshot_path ? (
-                              <span className="text-[10px] text-amber-400/90 bg-amber-500/10 px-2 py-0.5 rounded-full font-bold border border-amber-500/30 flex items-center gap-1">
-                                <span>Unverified (Pending Admin Check)</span>
+                            )}
+                            {pendingCount > 0 && (
+                              <span className="tabular-nums text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                                {pendingCount} Pending
                               </span>
-                            ) : (
-                              <span className="text-[10px] text-amber-400/90 bg-amber-500/10 px-2 py-0.5 rounded-full font-bold border border-amber-500/30 flex items-center gap-1">
-                                <span>⚠️ Unverified (No Screenshot Attached)</span>
+                            )}
+                            {declinedCount > 0 && (
+                              <span className="tabular-nums text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/30">
+                                {declinedCount} Declined
                               </span>
                             )}
                           </div>
                         </div>
 
-                        {/* Actions & Status Badge - Responsive & never popping out */}
-                        <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
-                          {!isApproved && (
-                            isConfirmingDelete ? (
-                              <div className="inline-flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  disabled={deletingSlotId === slot.id}
-                                  onClick={() => handleDeletePendingSlot(slot.id)}
-                                  className="text-[10px] font-extrabold bg-red-500 hover:bg-red-400 text-white px-2 py-1 rounded-lg cursor-pointer disabled:opacity-50"
-                                >
-                                  {deletingSlotId === slot.id ? 'Deleting...' : 'Confirm Delete?'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteSlotId(null)}
-                                  className="text-[10px] font-bold bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 px-2 py-1 rounded-lg cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteSlotId(slot.id)}
-                                className="inline-flex items-center gap-1 text-[11px] font-bold text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 px-2.5 py-1 rounded-lg transition-colors cursor-pointer shrink-0"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                                <span>Delete</span>
-                              </button>
-                            )
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditMySlot(slot)}
-                            className="inline-flex items-center gap-1 text-[11px] font-bold text-zinc-300 hover:text-white bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 px-2.5 py-1 rounded-lg transition-colors cursor-pointer shrink-0"
-                          >
-                            <Edit3 className="w-3 h-3 text-zinc-400" />
-                            <span>Reschedule</span>
-                          </button>
-                          {(() => {
-                            const isSlotDeclined = slot.status === 'declined' || slot.status === 'cancelled';
+                        {/* Day Slots (Approved first, then Pending/Unapproved) */}
+                        <div className="divide-y divide-zinc-800/70">
+                          {orderedSlots.map((slot) => {
+                            const isApproved = slot.status === 'approved';
+                            const isDeclined = slot.status === 'declined' || slot.status === 'cancelled';
+                            const isConfirmingDelete = confirmDeleteSlotId === slot.id;
+                            const accentBorder = isApproved
+                              ? 'border-l-2 border-l-emerald-400'
+                              : isDeclined
+                              ? 'border-l-2 border-l-rose-400'
+                              : 'border-l-2 border-l-amber-400';
+
                             return (
-                              <span
-                                className={`text-[10px] uppercase font-bold px-2.5 py-1 rounded-full border shrink-0 text-center ${
-                                  slot.status === 'approved'
-                                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                                    : isSlotDeclined
-                                    ? 'bg-red-500/10 text-red-400 border-red-500/30'
-                                    : slot.status === 'rescheduled'
-                                    ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
-                                    : 'bg-zinc-800 text-zinc-300 border-zinc-700'
-                                }`}
-                              >
-                                {slot.status === 'approved'
-                                  ? 'Approved'
-                                  : isSlotDeclined
-                                  ? 'Declined'
-                                  : slot.status === 'rescheduled'
-                                  ? 'Rescheduled (Pending)'
-                                  : 'Pending Approval'}
-                              </span>
+                              <div key={slot.id} className={`p-3.5 sm:p-4 space-y-2.5 ${accentBorder}`}>
+                                {/* Row Top: Time + Company + Round */}
+                                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                  <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                    <span className="tabular-nums text-xs font-mono font-bold text-white bg-black border border-zinc-800 px-2 py-0.5 rounded-lg shrink-0">
+                                      {slot.scheduled_time}
+                                    </span>
+                                    <strong className="font-heading text-sm font-extrabold text-white tracking-tight truncate">
+                                      {slot.company_name}
+                                    </strong>
+                                    <span className="text-[11px] font-medium text-zinc-400 bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded-md">
+                                      {slot.round_type}
+                                    </span>
+                                  </div>
+
+                                  {/* Approval Status Pill */}
+                                  <span
+                                    className={`self-start sm:self-auto text-[10px] uppercase font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${
+                                      isApproved
+                                        ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                                        : isDeclined
+                                        ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                                        : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                                    }`}
+                                  >
+                                    {isApproved ? 'Approved' : isDeclined ? 'Declined' : 'Pending'}
+                                  </span>
+                                </div>
+
+                                {/* Row Bottom: Verification Badge + Actions */}
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    {slot.screenshot_verified ? (
+                                      <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full font-bold border border-emerald-500/30 inline-flex items-center gap-1">
+                                        <CheckCircle2 className="w-3 h-3" />
+                                        <span>Verified</span>
+                                      </span>
+                                    ) : slot.screenshot_path ? (
+                                      <span className="text-[10px] text-amber-400/90 bg-amber-500/10 px-2 py-0.5 rounded-full font-bold border border-amber-500/30 inline-flex items-center gap-1">
+                                        <span>Unverified (Pending Admin Check)</span>
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] text-amber-400/90 bg-amber-500/10 px-2 py-0.5 rounded-full font-bold border border-amber-500/30 inline-flex items-center gap-1">
+                                        <span>⚠️ Unverified (No Screenshot Attached)</span>
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    {!isApproved && (
+                                      isConfirmingDelete ? (
+                                        <div className="inline-flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            disabled={deletingSlotId === slot.id}
+                                            onClick={() => handleDeletePendingSlot(slot.id)}
+                                            className="text-[10px] font-extrabold bg-red-500 hover:bg-red-400 text-white px-2 py-1 rounded-lg cursor-pointer disabled:opacity-50"
+                                          >
+                                            {deletingSlotId === slot.id ? 'Deleting...' : 'Confirm Delete?'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmDeleteSlotId(null)}
+                                            className="text-[10px] font-bold bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 px-2 py-1 rounded-lg cursor-pointer"
+                                          >
+                                            Cancel
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteSlotId(slot.id)}
+                                          className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                                        >
+                                          <Trash2 className="w-3 h-3" />
+                                          <span>Delete</span>
+                                        </button>
+                                      )
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenEditMySlot(slot)}
+                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-300 hover:text-white bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                                    >
+                                      <Edit3 className="w-3 h-3 text-zinc-400" />
+                                      <span>Reschedule</span>
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {isApproved && slot.meeting_link && (
+                                  <div className="flex items-center gap-2 text-xs text-emerald-300 bg-emerald-500/10 p-2.5 rounded-xl border border-emerald-500/20">
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                    <span>
+                                      Meeting link ready:{' '}
+                                      <a
+                                        href={slot.meeting_link}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="underline font-bold text-white hover:text-emerald-300"
+                                      >
+                                        Join Video Call
+                                      </a>
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
                             );
-                          })()}
+                          })}
                         </div>
                       </div>
-
-                      {slot.status === 'approved' && slot.meeting_link && (
-                        <div className="flex items-center gap-2 text-xs text-emerald-300 bg-emerald-500/10 p-2.5 rounded-xl border border-emerald-500/20">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                          <span>
-                            Meeting link ready:{' '}
-                            <a
-                              href={slot.meeting_link}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="underline font-bold text-white hover:text-emerald-300"
-                            >
-                              Join Video Call
-                            </a>
-                          </span>
-                        </div>
-                      )}
-
-                      {(slot.status === 'declined' || slot.status === 'cancelled') && (
-                        <div className="flex items-center gap-2 text-xs text-red-300 bg-red-500/10 p-2.5 rounded-xl border border-red-500/20">
-                          <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
-                          <span>Slot was declined by mentor/admin. Click Reschedule to select an alternate time.</span>
-                        </div>
-                      )}
-
-                      <div className="flex items-center gap-2 text-xs text-zinc-300 bg-black/60 p-2.5 rounded-xl border border-zinc-800">
-                        <MessageCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        <span>Mentor connects with you on WhatsApp before your slot for prep drills.</span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </section>
-        </div>
-
-        {/* ======================================================== */}
-        {/* CONFIRMED COHORT SCHEDULE                                */}
-        {/* ======================================================== */}
-        <section className="space-y-2">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-sm font-extrabold text-white">
-              Confirmed Cohort Slots ({liveConfirmedSlots.length})
-            </h2>
-            <span className="text-xs text-zinc-400 font-medium">Live Bookings</span>
-          </div>
-
-          <div className="bg-[#111113] border border-zinc-800 rounded-2xl p-4">
-            {liveConfirmedSlots.length === 0 ? (
-              <div className="text-center py-4 text-xs text-zinc-500">
-                No active confirmed cohort slots scheduled yet.
+                    );
+                  })}
+                </div>
+              )
+            ) : cohortSlots.length === 0 ? (
+              <div className="bg-[#111113] border border-zinc-800 rounded-2xl p-8 text-center space-y-2">
+                <Calendar className="w-7 h-7 text-zinc-600 mx-auto" />
+                <p className="text-sm font-heading font-bold text-white">
+                  No cohort interviews scheduled yet
+                </p>
+                <p className="text-xs text-zinc-400">
+                  Live cohort bookings will appear here as slots are scheduled.
+                </p>
               </div>
             ) : (
-              <div className="divide-y divide-zinc-800">
-                {liveConfirmedSlots.map((slot) => {
-                  const isMine = slot.client_id === currentClient.id;
-                  const candName =
-                    slot.candidate_name ||
-                    (slot.client?.full_name
-                      ? `${slot.client.full_name.split(' ')[0]} ${slot.client.full_name.split(' ')[1]?.[0] || ''}.`
-                      : 'Candidate');
-                  return (
-                    <div key={slot.id} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between text-xs gap-2">
-                      <div>
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-extrabold text-white">{slot.company_name}</span>
-                          <span className="text-zinc-400 font-mono text-[11px]">
-                            ({candName})
-                          </span>
-                          {isMine && (
-                            <span className="text-[9px] bg-white text-black font-extrabold px-1.5 py-0.2 rounded-full">
-                              You
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                          <span className="text-[11px] text-zinc-400">{slot.round_type}</span>
-                          {slot.screenshot_verified ? (
-                            <span className="text-[9px] text-emerald-400 font-bold bg-emerald-500/10 px-1.5 py-0.2 rounded border border-emerald-500/20">
-                              ✓ Verified
-                            </span>
-                          ) : slot.screenshot_path ? (
-                            <span className="text-[9px] text-amber-400/80 font-bold bg-amber-500/10 px-1.5 py-0.2 rounded border border-amber-500/20">
-                              Unverified (Pending Admin Check)
-                            </span>
-                          ) : (
-                            <span className="text-[9px] text-amber-400/80 font-bold bg-amber-500/10 px-1.5 py-0.2 rounded border border-amber-500/20">
-                              ⚠️ Unverified
-                            </span>
-                          )}
-                        </div>
+              <div className="space-y-3.5">
+                {groupSlotsByDateDesc(cohortSlots).map(({ dateStr, approved, unapproved, orderedSlots }) => (
+                  <div key={dateStr} className="bg-[#111113] border border-zinc-800 rounded-2xl overflow-hidden">
+                    {/* Day Header Bar */}
+                    <div className="px-4 py-3 bg-zinc-950/80 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Calendar className="w-3.5 h-3.5 text-zinc-400" />
+                        <h3 className="font-heading text-xs sm:text-sm font-bold text-white tracking-tight tabular-nums">
+                          {formatDayHeading(dateStr)}
+                        </h3>
                       </div>
-
-                      <div className="text-right font-mono text-[11px] text-zinc-300 shrink-0">
-                        <div>{slot.scheduled_date}</div>
-                        <strong className="text-white">{slot.scheduled_time}</strong>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {approved.length > 0 && (
+                          <span className="tabular-nums text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                            {approved.length} Approved
+                          </span>
+                        )}
+                        {unapproved.length > 0 && (
+                          <span className="tabular-nums text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                            {unapproved.length} Pending
+                          </span>
+                        )}
                       </div>
                     </div>
-                  );
-                })}
+
+                    {/* Day Slots (Privacy-safe: masked candidate name, no phone/email) */}
+                    <div className="divide-y divide-zinc-800/70">
+                      {orderedSlots.map((slot) => {
+                        const isMine = slot.client_id === currentClient.id;
+                        const isApproved = slot.status === 'approved';
+                        const rawName = slot.candidate_name || slot.client?.full_name || 'Candidate';
+                        const nameParts = rawName.trim().split(/\s+/);
+                        const maskedName =
+                          nameParts.length > 1
+                            ? `${nameParts[0]} ${nameParts[1][0]}.`
+                            : nameParts[0];
+
+                        return (
+                          <div
+                            key={slot.id}
+                            className={`p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 ${
+                              isApproved
+                                ? 'border-l-2 border-l-emerald-400'
+                                : 'border-l-2 border-l-amber-400'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 flex-wrap min-w-0">
+                              <span className="tabular-nums text-xs font-mono font-bold text-white bg-black border border-zinc-800 px-2 py-0.5 rounded-lg shrink-0">
+                                {slot.scheduled_time}
+                              </span>
+                              <strong className="font-heading text-sm font-extrabold text-white tracking-tight truncate">
+                                {slot.company_name}
+                              </strong>
+                              <span className="text-[11px] font-medium text-zinc-400 bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded-md">
+                                {slot.round_type}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                              <span className="text-[11px] text-zinc-400 font-medium">
+                                {maskedName}
+                              </span>
+                              {isMine && (
+                                <span className="text-[9px] bg-white text-black font-extrabold px-1.5 py-0.5 rounded-full">
+                                  You
+                                </span>
+                              )}
+                              <span
+                                className={`text-[10px] uppercase font-bold px-2.5 py-0.5 rounded-full border ${
+                                  isApproved
+                                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                                    : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                                }`}
+                              >
+                                {isApproved ? 'Approved' : 'Pending'}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
-          </div>
-        </section>
+          </section>
+        </div>
       </div>
 
       {/* ======================================================== */}
