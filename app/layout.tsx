@@ -1,20 +1,20 @@
 import type { Metadata } from 'next';
-import { Plus_Jakarta_Sans, Inter, JetBrains_Mono } from 'next/font/google';
+import { Outfit, DM_Sans, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 
-const fontSans = Inter({
+const fontSans = DM_Sans({
   subsets: ['latin'],
-  weight: ['400', '500', '600'],
+  weight: ['400', '500', '600', '700'],
   variable: '--font-sans',
   display: 'swap',
 });
 
-const fontHeading = Plus_Jakarta_Sans({
+const fontDisplay = Outfit({
   subsets: ['latin'],
   weight: ['500', '600', '700', '800'],
-  variable: '--font-heading',
+  variable: '--font-display',
   display: 'swap',
 });
 
@@ -44,7 +44,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`dark ${fontSans.variable} ${fontHeading.variable} ${fontMono.variable}`}>
+    <html lang="en" className={`dark ${fontSans.variable} ${fontDisplay.variable} ${fontMono.variable}`}>
       <body className="min-h-screen bg-black text-white antialiased flex flex-col font-sans">
         <Navbar />
         {/* Main Content Area */}
